@@ -113,10 +113,17 @@ export default async function ProductDetailPage({ params }: Props) {
     customerRating,
   });
 
-  const shippingRow = await prisma.siteSettings.findUnique({
-    where: { id: "default" },
-    select: { shippingPolicyJson: true },
-  });
+  const [shippingRow, tryOnSettings] = await Promise.all([
+    prisma.siteSettings.findUnique({
+      where: { id: "default" },
+      select: { shippingPolicyJson: true },
+    }),
+    prisma.tryOnSettings.findUnique({ where: { id: "default" } }),
+  ]);
+  const showTryOn = Boolean(tryOnSettings?.enabled && product.tryOnClean);
+  const TryOnPanel = showTryOn
+    ? (await import("@/components/product/try-on-panel")).TryOnPanel
+    : null;
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 md:px-6 md:py-12">
@@ -151,6 +158,20 @@ export default async function ProductDetailPage({ params }: Props) {
       </nav>
 
       <ProductDetailClient product={productView} shippingPolicyJson={shippingRow?.shippingPolicyJson ?? null} />
+      {TryOnPanel ? (
+        <TryOnPanel
+          productId={product.id}
+          productName={product.name}
+          slug={product.slug}
+          variants={productView.variants.map((variant) => ({
+            id: variant.id,
+            color: variant.color,
+            size: variant.size,
+            price: variant.price,
+            image: product.images.find((image) => image.type !== "video")?.url || "",
+          }))}
+        />
+      ) : null}
 
       <BundleOffer productId={product.id} />
 

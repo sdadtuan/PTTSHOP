@@ -178,6 +178,8 @@ model Product {
   saleStatus   String              @default("SELLING")
   /// Hàng demo. Storefront ẩn; admin vẫn xem. Không xóa cứng.
   isDemo       Boolean             @default(false)
+  /// Ảnh sạch (phẳng hoặc mannequin) đủ điều kiện thử đồ. Mặc định tắt.
+  tryOnClean   Boolean             @default(false)
   /// Chữ thường, không dấu, gồm tên, danh mục, màu và size. Null = chưa điền.
   searchText   String?
   createdAt    DateTime            @default(now())
@@ -1317,4 +1319,33 @@ model AnalyticsEvent {
 
   @@unique([orderNumber, channel, eventName])
   @@index([eventId])
+}
+
+/// Thử đồ. Tắt mặc định. Không chứa URL nhà cung cấp hay giá.
+model TryOnSettings {
+  id             String @id @default("default")
+  enabled        Boolean @default(false)
+  provider       String  @default("mock")
+  dailyLimit     Int     @default(3)
+  ttlMinutes     Int     @default(15)
+  maxBytes       Int     @default(4000000)
+  consentVersion String  @default("try-on-1")
+}
+
+/// Job thử đồ. Không có khóa ngoại để xóa file không chặn dữ liệu sản phẩm.
+model TryOnJob {
+  id             String    @id @default(cuid())
+  userId         String
+  productId      String
+  variantId      String
+  provider       String
+  status         String
+  consentVersion String
+  purgeAt        DateTime
+  sourceName     String?
+  resultName     String?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([purgeAt])
 }

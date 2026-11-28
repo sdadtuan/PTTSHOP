@@ -296,6 +296,7 @@ export function scopeForApi(pathname: string, method: string): Scope | Scope[] |
     pathname.startsWith("/api/admin/payment-settings") ||
     pathname.startsWith("/api/admin/message-settings") ||
     pathname.startsWith("/api/admin/chat-settings") ||
+    pathname.startsWith("/api/admin/try-on") ||
     pathname.startsWith("/api/admin/loyalty") ||
     pathname.startsWith("/api/admin/emails") ||
     pathname.startsWith("/api/admin/crm")
