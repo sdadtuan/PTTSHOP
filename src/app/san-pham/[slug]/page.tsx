@@ -10,6 +10,7 @@ import { publicCatalogWhere, publicVariants } from "@/lib/catalog-visibility";
 import { sellableTotals } from "@/lib/dropship/service";
 import { prisma } from "@/lib/prisma";
 import { absoluteUrl, jsonLdScript, productJsonLd, siteBaseUrl } from "@/lib/seo";
+import { storefrontDescription } from "@/lib/ai-content/public";
 import { CUSTOMER_RATING_WHERE } from "@/lib/reviews";
 
 export const dynamic = "force-dynamic";
@@ -25,16 +26,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     include: { images: { where: { isHidden: false }, orderBy: { sortOrder: "asc" } } },
   });
   if (!product) return { title: "Sản phẩm", robots: { index: false, follow: false } };
+  const description = storefrontDescription(product.description) ?? undefined;
   const image = product.images.find((item) => item.type !== "video" && !item.isHidden);
   const canonical = `/san-pham/${product.slug}`;
   return {
     title: product.name,
-    description: product.description ?? undefined,
+    description,
     alternates: { canonical },
     robots: { index: true, follow: true },
     openGraph: {
       title: product.name,
-      description: product.description ?? undefined,
+      description,
       url: canonical,
       type: "website",
       images: image ? [{ url: image.url, alt: image.alt || product.name }] : undefined,
@@ -42,7 +44,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     twitter: {
       card: image ? "summary_large_image" : "summary",
       title: product.name,
-      description: product.description ?? undefined,
+      description,
       images: image ? [image.url] : undefined,
     },
   };
@@ -100,7 +102,7 @@ export default async function ProductDetailPage({ params }: Props) {
   crumbs.push({ name: product.name, url: pageUrl });
   const structured = productJsonLd({
     name: product.name,
-    description: product.description,
+    description: storefrontDescription(product.description),
     url: pageUrl,
     image: photo ? absoluteUrl(photo.url, base) : null,
     sku: product.variants[0]?.sku ?? null,

@@ -1349,3 +1349,26 @@ model TryOnJob {
   @@index([userId, createdAt])
   @@index([purgeAt])
 }
+
+/// Nội dung AI. Tắt mặc định. Không có khóa LLM.
+model AiContentSettings {
+  id         String  @id @default("default")
+  enabled    Boolean @default(false)
+  imageLabel String  @default("ảnh dựng AI")
+}
+
+/// Nháp không có khóa ngoại. Không ghi đè mô tả sản phẩm.
+model AiArtifact {
+  id         String    @id @default(cuid())
+  productId  String
+  kind       String
+  status     String    @default("draft")
+  title      String
+  body       String
+  reviewedBy String?
+  reviewedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([productId, status])
+  @@index([kind, status])
+}
