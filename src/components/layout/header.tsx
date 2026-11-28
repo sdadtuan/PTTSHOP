@@ -63,6 +63,7 @@ export function Header() {
               alt={brandName}
               width={109}
               height={40}
+              fetchPriority="low"
               className="block h-[30px] w-16 max-w-none object-contain md:h-10 md:w-[109px]"
             />
           ) : (
