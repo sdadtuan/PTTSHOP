@@ -35,6 +35,7 @@ import type {
 } from "@/lib/cms/types";
 import { HOMEPAGE_BODY_SECTION_KEYS } from "@/lib/cms/types";
 import { publicCatalogWhere, publicVariants } from "@/lib/catalog-visibility";
+import { liveState } from "@/lib/ugc/policy";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -109,6 +110,7 @@ export default async function HomePage() {
   const Recommendations = catalog.length
     ? (await import("@/components/recommendations/home-slot")).HomeRecommendationSlot
     : null;
+  const live = liveState(await prisma.liveLinkSettings.findUnique({ where: { id: "default" } }), new Date());
   const heroTitle = hero.title || "Mặc Đơn Giản";
   const heroSubtitle = hero.subtitle || "Vẫn Nổi Bật";
   const heroCtaHref = hero.ctaHref || "/san-pham";
@@ -766,6 +768,12 @@ export default async function HomePage() {
         <Fragment key={k}>{blocks[k] ?? null}</Fragment>
       ))}
       {Recommendations ? <Recommendations /> : null}
+      {live.show ? (
+        <p className="px-4 py-3 text-sm">
+          {live.live ? <span className="mr-2 font-semibold">Đang live</span> : null}
+          <a href={live.url}>{live.label || "Xem gian hàng"}</a>
+        </p>
+      ) : null}
     </div>
   );
 }
