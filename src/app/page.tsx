@@ -1,6 +1,5 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 import type { Metadata } from "next";
-import { preload } from "react-dom";
 import { StorefrontImage } from "@/components/product/storefront-image";
 import Link from "next/link";
 import {
@@ -16,11 +15,9 @@ import { HomeStyleTabs } from "@/components/home/home-style-tabs";
 import { PhoiMauType } from "@/components/home/phoi-mau-type";
 import { ProductImagePlaceholder } from "@/components/product/product-image-placeholder";
 import { ProductCard } from "@/components/product/product-card";
-import { RecommendationBlock } from "@/components/recommendations/block";
 import { FRAME_ASPECT, GAPS, OBJECT_POSITION } from "@/config/home-frame-specs";
 import { homeImages } from "@/config/home-images";
 import { TYPE_SCALE } from "@/config/home-type-scale";
-import { optimizedPublicImageUrl } from "@/lib/catalog-image";
 import { collectionTileSrc } from "@/lib/collection-tile";
 import { DEFAULT_HERO_TRUST_ITEMS } from "@/lib/cms/layout-defaults";
 import { getHomeSectionsForRequest } from "@/lib/cms/published";
@@ -109,7 +106,9 @@ export default async function HomePage() {
   const promo = promoSec.content as PromoBannerContent;
 
   const heroSrc = hero.imageUrl || homeImages.hero.main;
-  preload(optimizedPublicImageUrl(heroSrc), { as: "image", fetchPriority: "high" });
+  const Recommendations = catalog.length
+    ? (await import("@/components/recommendations/home-slot")).HomeRecommendationSlot
+    : null;
   const heroTitle = hero.title || "Mặc Đơn Giản";
   const heroSubtitle = hero.subtitle || "Vẫn Nổi Bật";
   const heroCtaHref = hero.ctaHref || "/san-pham";
@@ -761,14 +760,12 @@ export default async function HomePage() {
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((s) => s.key);
 
-  const heroPreload = optimizedPublicImageUrl(heroSrc);
   return (
     <div className="overflow-x-hidden">
-      <link rel="preload" as="image" href={heroPreload} fetchPriority="high" />
       {orderedKeys.map((k) => (
         <Fragment key={k}>{blocks[k] ?? null}</Fragment>
       ))}
-      <RecommendationBlock placement="home" />
+      {Recommendations ? <Recommendations /> : null}
     </div>
   );
 }
