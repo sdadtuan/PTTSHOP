@@ -1,5 +1,6 @@
 import { ApiError } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
+import { channelChoices } from "@/lib/channel/sync";
 import { buildRevenue, defaultSaigonRange, saigonRange, type RevenueCart, type RevenueOrder } from "@/lib/revenue";
 
 const STATUSES = new Set(["PENDING", "CONFIRMED", "SHIPPING", "COMPLETED", "CANCELLED"]);
@@ -74,7 +75,7 @@ export async function loadRevenue(search: URLSearchParams, now = new Date()) {
     referrals = referralCount;
   }
 
-  return buildRevenue({
+  const report = buildRevenue({
     orders: shaped,
     carts: cartRows,
     from: range.start,
@@ -89,4 +90,5 @@ export async function loadRevenue(search: URLSearchParams, now = new Date()) {
     pointsRedeemed,
     referrals,
   });
+  return { ...report, channelChoices: await channelChoices() };
 }
