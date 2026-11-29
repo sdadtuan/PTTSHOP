@@ -52,6 +52,7 @@ const nav = [
   { href: "/admin/thong-bao", label: "CRM & Thông báo", icon: Bell },
   { href: "/admin/nhac-gio", label: "Nhắc giỏ", icon: Bell },
   { href: "/admin/tro-ly", label: "Trợ lý", icon: MessageCircle },
+  { href: "/admin/thu-do", label: "Thử đồ", icon: Sparkles },
   { href: "/admin/thi-nghiem", label: "Thử nghiệm", icon: FlaskConical },
   { href: "/admin/quy-tac-gia", label: "Quy tắc giá", icon: BadgeDollarSign },
   { href: "/admin/nha-cung-cap", label: "Nhà cung cấp", icon: Store },

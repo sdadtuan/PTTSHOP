@@ -66,6 +66,7 @@ prisma/test.db-journal
 !/public/uploads/.gitkeep
 /public/media
 /data/media/
+/data/try-on/
 prisma/pay-test.db
 prisma/pay-test.db-journal
 prisma/vitest.db
