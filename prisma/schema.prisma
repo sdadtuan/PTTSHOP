@@ -1372,3 +1372,27 @@ model AiArtifact {
   @@index([productId, status])
   @@index([kind, status])
 }
+
+/// Link gian hàng / livestream. Tắt và để trống thì khối biến mất.
+model LiveLinkSettings {
+  id         String    @id @default("default")
+  enabled    Boolean   @default(false)
+  url        String    @default("")
+  label      String    @default("")
+  manualLive Boolean   @default(false)
+  liveUntil  DateTime?
+}
+
+/// Video UGC. Nháp không public. Không tính vào sao đánh giá.
+model UgcEmbed {
+  id         String   @id @default(cuid())
+  platform   String
+  url        String
+  productId  String
+  status     String   @default("draft")
+  rightsNote String   @default("")
+  posterUrl  String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([productId, status])
+}

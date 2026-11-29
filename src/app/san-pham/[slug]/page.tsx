@@ -126,6 +126,11 @@ export default async function ProductDetailPage({ params }: Props) {
   const TryOnPanel = showTryOn
     ? (await import("@/components/product/try-on-panel")).TryOnPanel
     : null;
+  const embeds = await prisma.ugcEmbed.findMany({
+    where: { productId: product.id, status: "published" },
+    select: { id: true, url: true, posterUrl: true, platform: true },
+  });
+  const Ugc = embeds.length ? (await import("@/components/ugc/embed-list")).UgcEmbedList : null;
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 md:px-6 md:py-12">
@@ -174,6 +179,7 @@ export default async function ProductDetailPage({ params }: Props) {
           }))}
         />
       ) : null}
+      {Ugc ? <Ugc items={embeds} /> : null}
 
       <BundleOffer productId={product.id} />
 

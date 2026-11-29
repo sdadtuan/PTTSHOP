@@ -15,6 +15,8 @@ export function resetTestDb() {
 }
 
 export async function cleanDb(prisma: PrismaClient) {
+  await prisma.ugcEmbed.deleteMany();
+  await prisma.liveLinkSettings.deleteMany();
   await prisma.aiArtifact.deleteMany();
   await prisma.aiContentSettings.deleteMany();
   await prisma.tryOnJob.deleteMany();
