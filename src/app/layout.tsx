@@ -19,6 +19,7 @@ import { ExperimentProvider } from "@/components/experiments/experiment-provider
 import { widgetVisible } from "@/lib/chat/answer";
 import { prisma } from "@/lib/prisma";
 import { getShopProfile } from "@/lib/shop/load";
+import { applyCartShippingNote } from "@/lib/shop/profile";
 import { DEFAULT_SITE_SETTINGS } from "@/lib/cms/types";
 import { displayBrandName } from "@/lib/public-brand";
 import { CONSENT_DEFAULT_SCRIPT } from "@/lib/tracking";
@@ -126,7 +127,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           <ShopProfileProvider value={shopProfile}>
           <ExperimentProvider value={experiments}>
           <SiteBrandProvider settings={settings}>
-            <StorefrontLayoutProvider value={layoutCms}>
+            <StorefrontLayoutProvider value={{ ...layoutCms, ui: applyCartShippingNote(layoutCms.ui, shopProfile.freeShipThreshold) }}>
               <CartProvider>
                 <Measurement ids={measurementIds} />
                 {chatSlot}

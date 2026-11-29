@@ -188,6 +188,7 @@ export function CartPage() {
           </dl>
           {shipping == null ? <p className="mt-3 text-xs text-neutral-500">{TOTAL_EXCLUDES_SHIPPING_COPY}</p> : null}
           <FreeshipBar subtotal={goods} threshold={freeFrom} />
+          {c.shippingNote ? <p className="mt-3 text-xs text-neutral-500">{c.shippingNote}</p> : null}
           {payable.length === 0 ? (
             <span className="mt-6 flex w-full items-center justify-center rounded bg-neutral-200 py-3 text-sm font-semibold text-neutral-500">
               {c.checkoutCta}

@@ -49,7 +49,9 @@ export function CheckoutForm({ initialOptions }: { initialOptions: PaymentOption
   const [couponCode, setCouponCode] = useState("");
   const [discount, setDiscount] = useState(0);
   const [couponMsg, setCouponMsg] = useState("");
-  const ck = useStorefrontUi().checkout;
+  const ui = useStorefrontUi();
+  const ck = ui.checkout;
+  const shippingNote = ui.cart.shippingNote;
 
   useEffect(() => {
     void fetch("/api/payments/options")
@@ -419,6 +421,7 @@ export function CheckoutForm({ initialOptions }: { initialOptions: PaymentOption
             </div>
             {shipping == null ? <p className="text-xs text-neutral-500">{TOTAL_EXCLUDES_SHIPPING_COPY}</p> : null}
             <FreeshipBar subtotal={goods} threshold={freeFrom} />
+            {shippingNote ? <p className="text-xs text-neutral-500">{shippingNote}</p> : null}
             {bundleDiscount > 0 ? (
               <div className="flex justify-between text-emerald-700">
                 <span>Giảm combo</span>
