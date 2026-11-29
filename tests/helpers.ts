@@ -15,6 +15,8 @@ export function resetTestDb() {
 }
 
 export async function cleanDb(prisma: PrismaClient) {
+  await prisma.aiArtifact.deleteMany();
+  await prisma.aiContentSettings.deleteMany();
   await prisma.tryOnJob.deleteMany();
   await prisma.tryOnSettings.deleteMany();
   await prisma.chatMessage.deleteMany();
