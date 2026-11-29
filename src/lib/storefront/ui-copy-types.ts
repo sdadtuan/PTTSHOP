@@ -213,7 +213,7 @@ export const DEFAULT_STOREFRONT_UI: StorefrontUiCopy = {
     shippingLabel: "Phí vận chuyển",
     shippingFree: "Miễn phí",
     totalLabel: "Tổng",
-    shippingNote: "Miễn phí ship đơn từ 500.000đ",
+    shippingNote: "",
     checkoutCta: "Thanh toán",
   },
   checkout: {
