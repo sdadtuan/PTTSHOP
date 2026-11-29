@@ -1396,3 +1396,43 @@ model UgcEmbed {
 
   @@index([productId, status])
 }
+
+/// Đồng bộ tồn sàn. Tắt mặc định. Không chứa token.
+model ChannelSyncSettings {
+  id          String  @id @default("default")
+  enabled     Boolean @default(false)
+  stockSource String  @default("ledger")
+}
+
+model ChannelListing {
+  id            String   @id @default(cuid())
+  channel       String
+  channelSku    String
+  variantId     String
+  channelItemId String   @default("")
+  lastSyncedQty Int?
+  lastError     String?
+  createdAt     DateTime @default(now())
+
+  @@unique([channel, channelSku])
+  @@index([variantId])
+}
+
+model ChannelOrder {
+  id              String   @id @default(cuid())
+  channel         String
+  externalOrderId String
+  variantId       String
+  quantity        Int
+  createdAt       DateTime @default(now())
+
+  @@unique([channel, externalOrderId])
+}
+
+model InventorySyncJob {
+  id        String   @id @default(cuid())
+  channel   String
+  status    String
+  warning   String?
+  createdAt DateTime @default(now())
+}

@@ -12,6 +12,7 @@ type Report = {
   from: string;
   to: string;
   channelNote: string | null;
+  channelChoices?: string[];
   revenue: number;
   orderCount: number;
   aov: number | null;
@@ -30,6 +31,7 @@ export default function RevenuePage() {
   const [to, setTo] = useState("");
   const [status, setStatus] = useState("");
   const [channel, setChannel] = useState("web");
+  const [channels, setChannels] = useState<string[]>(["web"]);
   const [report, setReport] = useState<Report | null>(null);
 
   async function load(event?: FormEvent) {
@@ -45,6 +47,7 @@ export default function RevenuePage() {
       toast(data?.error || "Không tải được doanh thu");
       return;
     }
+    setChannels(Array.isArray(data.channelChoices) && data.channelChoices.length ? data.channelChoices : ["web"]);
     setReport(data);
   }
 
@@ -79,7 +82,8 @@ export default function RevenuePage() {
           <label className="block text-sm">Kênh
             <select value={channel} onChange={(event) => setChannel(event.target.value)} className="mt-1 w-full rounded border px-2 py-1">
               <option value="web">Web</option>
-              <option value="san">Sàn</option>
+              {channels.includes("shopee") ? <option value="shopee">Shopee</option> : null}
+              {channels.includes("tiktok_shop") ? <option value="tiktok_shop">TikTok Shop</option> : null}
             </select>
           </label>
         </div>
