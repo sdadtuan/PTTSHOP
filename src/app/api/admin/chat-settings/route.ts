@@ -1,24 +1,36 @@
 import { z } from "zod";
 import { handleApiError, jsonOk } from "@/lib/api";
 import { enforceAdmin } from "@/lib/rbac-access";
+import { CHAT_PROVIDERS } from "@/lib/chat/answer";
+import { providerReady } from "@/lib/chat/llm";
 import { prisma } from "@/lib/prisma";
+
+const providers = ["", "mock", "openai", "gemini", "anthropic"] as const;
 
 const bodySchema = z.object({
   enabled: z.boolean(),
-  provider: z.enum(["", "mock"]),
+  provider: z.enum(providers),
   sessionTokenBudget: z.number().int().positive().nullable().optional(),
   dailyTokenBudget: z.number().int().positive().nullable().optional(),
+  dailyCostCapUsdCents: z.number().int().positive().max(1_000_000).nullable().optional(),
 });
 
 export async function GET(req: Request) {
   try {
     await enforceAdmin(req);
     const row = await prisma.chatSettings.findUnique({ where: { id: "default" } });
+    const provider = (CHAT_PROVIDERS as readonly string[]).includes(row?.provider || "") ? row?.provider || "" : "";
     return jsonOk({
       enabled: row?.enabled === true,
-      provider: row?.provider === "mock" ? "mock" : "",
+      provider,
       sessionTokenBudget: row?.sessionTokenBudget ?? null,
       dailyTokenBudget: row?.dailyTokenBudget ?? null,
+      dailyCostCapUsdCents: row?.dailyCostCapUsdCents ?? null,
+      keys: {
+        openai: providerReady("openai"),
+        gemini: providerReady("gemini"),
+        anthropic: providerReady("anthropic"),
+      },
     });
   } catch (err) {
     return handleApiError(err);
@@ -37,15 +49,17 @@ export async function PUT(req: Request) {
         provider: body.provider,
         sessionTokenBudget: body.sessionTokenBudget ?? null,
         dailyTokenBudget: body.dailyTokenBudget ?? null,
+        dailyCostCapUsdCents: body.dailyCostCapUsdCents ?? null,
       },
       update: {
         enabled: body.enabled,
         provider: body.provider,
         sessionTokenBudget: body.sessionTokenBudget ?? null,
         dailyTokenBudget: body.dailyTokenBudget ?? null,
+        dailyCostCapUsdCents: body.dailyCostCapUsdCents ?? null,
       },
     });
-    return jsonOk({ enabled: row.enabled, provider: row.provider });
+    return jsonOk({ enabled: row.enabled, provider: row.provider, dailyCostCapUsdCents: row.dailyCostCapUsdCents });
   } catch (err) {
     return handleApiError(err);
   }

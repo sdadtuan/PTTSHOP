@@ -56,8 +56,16 @@ export function estimateTokens(value: string) {
   return Math.max(1, Math.ceil(value.length / 4));
 }
 
-export function widgetVisible(input: { enabled: boolean; provider: string }) {
-  return input.enabled === true && input.provider.trim().toLowerCase() === "mock";
+export const CHAT_PROVIDERS = ["mock", "openai", "gemini", "anthropic"] as const;
+
+export function widgetVisible(input: { enabled: boolean; provider: string; keyConfigured?: boolean }) {
+  if (input.enabled !== true) return false;
+  const provider = input.provider.trim().toLowerCase();
+  if (provider === "mock") return true;
+  if (provider === "openai" || provider === "gemini" || provider === "anthropic") {
+    return input.keyConfigured === true;
+  }
+  return false;
 }
 
 export function tokenBudget(value: number | null | undefined, safety: number) {

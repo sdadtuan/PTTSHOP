@@ -17,6 +17,7 @@ import { getMeasurementIds } from "@/lib/analytics/load";
 import { getExperiments } from "@/lib/experiments/load";
 import { ExperimentProvider } from "@/components/experiments/experiment-provider";
 import { widgetVisible } from "@/lib/chat/answer";
+import { providerReady } from "@/lib/chat/llm";
 import { prisma } from "@/lib/prisma";
 import { getShopProfile } from "@/lib/shop/load";
 import { applyCartShippingNote } from "@/lib/shop/profile";
@@ -81,7 +82,15 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     getExperiments(),
     prisma.chatSettings.findUnique({ where: { id: "default" } }).catch(() => null),
   ]);
-  const showChat = widgetVisible({ enabled: chatRow?.enabled === true, provider: chatRow?.provider || "" });
+  const chatProvider = chatRow?.provider || "";
+  const showChat = widgetVisible({
+    enabled: chatRow?.enabled === true,
+    provider: chatProvider,
+    keyConfigured: providerReady(chatProvider),
+  });
+  if (chatRow?.enabled === true && !showChat && chatProvider.trim() && chatProvider !== "mock") {
+    console.warn(`[chat] ẩn widget vì provider ${chatProvider} chưa có key`);
+  }
   let chatSlot: ReactNode = null;
   if (showChat) {
     const { ChatWidget } = await import("@/components/chat/chat-widget");
