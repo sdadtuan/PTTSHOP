@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { answerChat, type ChatCatalog } from "@/lib/chat/answer";
-import { composeChatReply } from "@/lib/chat/compose";
-import { usdCentsToNano, type ChatFetch } from "@/lib/chat/llm";
+import { composeChatReply, DAY_TOKEN_CAP_TEXT, SESSION_TOKEN_CAP_TEXT } from "@/lib/chat/compose";
+import { chatUsageDay } from "@/lib/chat/day";
+import { OPENAI_MAX_COMPLETION_TOKENS, OPENAI_REASONING_EFFORT, usdCentsToNano, type ChatFetch } from "@/lib/chat/llm";
 import { validateLlmReply } from "@/lib/chat/validate";
 
 const env = { OPENAI_API_KEY: "test-key", CHAT_LLM_MODEL: "gpt-6-luna" };
@@ -147,6 +148,9 @@ describe("validator và trần LLM", () => {
       expect(url).toBe("https://api.openai.com/v1/chat/completions");
       expect(init.headers.Authorization).toBe("Bearer test-key");
       expect(init.body).not.toContain("0900000001");
+      const body = JSON.parse(init.body) as { reasoning_effort: string; max_completion_tokens: number };
+      expect(body.reasoning_effort).toBe(OPENAI_REASONING_EFFORT);
+      expect(body.max_completion_tokens).toBe(OPENAI_MAX_COMPLETION_TOKENS);
       return reply("Áo thun nam basic: 199.000đ.")(url, init);
     });
     expect(calls).toBe(1);
@@ -194,5 +198,83 @@ describe("validator và trần LLM", () => {
     expect(seen.startsWith("https://generativelanguage.googleapis.com/")).toBe(true);
     expect(seen).not.toContain("key=");
     expect(seen).toContain("gemini-test");
+  });
+
+  it("hết trần token ngày thì 429 theo câu cũ và không gọi LLM", async () => {
+    let calls = 0;
+    const result = await run(async () => {
+      calls += 1;
+      throw new Error("không được gọi");
+    }, { dayTokensUsed: 20000 });
+    expect(calls).toBe(0);
+    expect(result.source).toBe("day_cap");
+    expect(result.text).toBe(DAY_TOKEN_CAP_TEXT);
+    expect(result.tokens).toBe(0);
+    expect(result.costNanoUsd).toBe(0);
+  });
+
+  it("còn dưới trần ngày thì vẫn gọi LLM", async () => {
+    let calls = 0;
+    const result = await run(async (url, init) => {
+      calls += 1;
+      return reply("Áo thun nam basic: 199.000đ.")(url, init);
+    }, { dayTokensUsed: 19999 });
+    expect(calls).toBe(1);
+    expect(result.source).toBe("llm");
+  });
+
+  it("hết trần token phiên thì 429 theo câu cũ và không gọi LLM", async () => {
+    let calls = 0;
+    const result = await run(async () => {
+      calls += 1;
+      throw new Error("không được gọi");
+    }, { sessionExists: true, sessionTokensUsed: 4000 });
+    expect(calls).toBe(0);
+    expect(result.source).toBe("session_cap");
+    expect(result.text).toBe(SESSION_TOKEN_CAP_TEXT);
+  });
+
+  it("phiên mới chưa có thì không chặn bởi trần phiên", async () => {
+    let calls = 0;
+    const result = await run(async (url, init) => {
+      calls += 1;
+      return reply("Áo thun nam basic: 199.000đ.")(url, init);
+    }, { sessionExists: false, sessionTokensUsed: 4000 });
+    expect(calls).toBe(1);
+    expect(result.source).toBe("llm");
+  });
+
+  it("content rỗng vì reasoning thì dùng câu mock và vẫn tính token", async () => {
+    let calls = 0;
+    const result = await run(async () => {
+      calls += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: "" } }],
+          usage: {
+            prompt_tokens: 15,
+            completion_tokens: 220,
+            completion_tokens_details: { reasoning_tokens: 220 },
+          },
+        }),
+      };
+    });
+    expect(calls).toBe(2);
+    expect(result.source).toBe("fallback");
+    expect(result.text).toContain("199.000đ");
+    expect(result.reasoningTokens).toBe(440);
+    expect(result.tokens).toBe(30 + 440);
+    expect(result.costNanoUsd).toBe(30 * 100 + 440 * 500);
+  });
+
+  it("ngày trần qua mốc 00:00 giờ Việt Nam", () => {
+    const before = new Date("2026-12-03T16:59:59.000Z");
+    const after = new Date("2026-12-03T17:00:00.000Z");
+    expect(before.toISOString().slice(0, 10)).toBe("2026-12-03");
+    expect(after.toISOString().slice(0, 10)).toBe("2026-12-03");
+    expect(chatUsageDay(before)).toBe("2026-12-03");
+    expect(chatUsageDay(after)).toBe("2026-12-04");
   });
 });

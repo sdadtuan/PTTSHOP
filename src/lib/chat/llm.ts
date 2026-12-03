@@ -12,11 +12,22 @@ export const GPT6_LUNA_NANO_USD_PER_TOKEN = { input: 100, output: 500 };
 
 export const LLM_TIMEOUT_MS = 8_000;
 
-export type LlmUsage = { promptTokens: number; completionTokens: number };
+/**
+ * gpt-6-luna mặc định reasoning effort medium và có reasoning tokens.
+ * Trần 220 token tính cả phần suy luận, nên content có thể rỗng.
+ * Chat Completions dùng reasoning_effort. Mức thấp nhất model hỗ trợ là none.
+ * Nguồn: trang model và hướng dẫn reasoning, xem 2026-12-03.
+ */
+export const OPENAI_REASONING_EFFORT = "none";
+
+/** Trần output gồm cả token định dạng. 512 đủ một câu, không ăn hết trần phiên 4.000. */
+export const OPENAI_MAX_COMPLETION_TOKENS = 512;
+
+export type LlmUsage = { promptTokens: number; completionTokens: number; reasoningTokens: number };
 
 export type LlmResult =
   | { ok: true; text: string; usage: LlmUsage }
-  | { ok: false; reason: "timeout" | "http" | "empty" };
+  | { ok: false; reason: "timeout" | "http" | "empty"; usage?: LlmUsage };
 
 export type ChatFetch = (
   url: string,
@@ -44,6 +55,7 @@ export function providerReady(provider: string, env: Record<string, string | und
 
 export function openaiCostNanoUsd(usage: LlmUsage, model: string) {
   if (model !== CHAT_LLM_DEFAULT_MODEL) return null;
+  // completion_tokens đã gồm reasoning tokens, và reasoning được tính giá output.
   return usage.promptTokens * GPT6_LUNA_NANO_USD_PER_TOKEN.input
     + usage.completionTokens * GPT6_LUNA_NANO_USD_PER_TOKEN.output;
 }
@@ -80,7 +92,8 @@ function requestFor(provider: string, model: string, key: string, user: string):
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: {
         model,
-        max_completion_tokens: 220,
+        reasoning_effort: OPENAI_REASONING_EFFORT,
+        max_completion_tokens: OPENAI_MAX_COMPLETION_TOKENS,
         messages: [
           { role: "system", content: SYSTEM },
           { role: "user", content: user },
@@ -115,21 +128,44 @@ function requestFor(provider: string, model: string, key: string, user: string):
   };
 }
 
+function emptyUsage(): LlmUsage {
+  return { promptTokens: 0, completionTokens: 0, reasoningTokens: 0 };
+}
+
+function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
+  return {
+    promptTokens: left.promptTokens + right.promptTokens,
+    completionTokens: left.completionTokens + right.completionTokens,
+    reasoningTokens: left.reasoningTokens + right.reasoningTokens,
+  };
+}
+
 function readText(provider: string, payload: unknown): { text: string; usage: LlmUsage } | null {
   const data = payload as {
     choices?: { message?: { content?: string } }[];
-    usage?: { prompt_tokens?: number; completion_tokens?: number; input_tokens?: number; output_tokens?: number };
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      input_tokens?: number;
+      output_tokens?: number;
+      completion_tokens_details?: { reasoning_tokens?: number };
+      output_tokens_details?: { reasoning_tokens?: number };
+    };
     candidates?: { content?: { parts?: { text?: string }[] } }[];
-    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
     content?: { text?: string }[];
   };
   if (provider === "openai") {
     const text = data.choices?.[0]?.message?.content?.trim() || "";
+    const reasoningTokens = data.usage?.completion_tokens_details?.reasoning_tokens
+      ?? data.usage?.output_tokens_details?.reasoning_tokens
+      ?? 0;
     return {
       text,
       usage: {
         promptTokens: data.usage?.prompt_tokens || 0,
         completionTokens: data.usage?.completion_tokens || 0,
+        reasoningTokens,
       },
     };
   }
@@ -140,6 +176,7 @@ function readText(provider: string, payload: unknown): { text: string; usage: Ll
       usage: {
         promptTokens: data.usageMetadata?.promptTokenCount || 0,
         completionTokens: data.usageMetadata?.candidatesTokenCount || 0,
+        reasoningTokens: data.usageMetadata?.thoughtsTokenCount || 0,
       },
     };
   }
@@ -149,6 +186,7 @@ function readText(provider: string, payload: unknown): { text: string; usage: Ll
     usage: {
       promptTokens: data.usage?.input_tokens || 0,
       completionTokens: data.usage?.output_tokens || 0,
+      reasoningTokens: 0,
     },
   };
 }
@@ -168,6 +206,7 @@ export async function completeChat(input: {
   const plan = requestFor(provider, model, key, input.user);
   const fetchImpl = input.fetchImpl || fetch;
   let last: LlmResult = { ok: false, reason: "http" };
+  let spent = emptyUsage();
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const response = await fetchImpl(plan.url, {
@@ -177,18 +216,24 @@ export async function completeChat(input: {
         signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
       });
       if (response.status === 429 || response.status >= 500) {
-        last = { ok: false, reason: "http" };
+        last = { ok: false, reason: "http", usage: spent };
         continue;
       }
-      if (!response.ok) return { ok: false, reason: "http" };
+      if (!response.ok) return { ok: false, reason: "http", usage: spent };
       const parsed = readText(provider, await response.json());
-      if (!parsed?.text) {
-        last = { ok: false, reason: "empty" };
+      if (!parsed) {
+        last = { ok: false, reason: "empty", usage: spent };
         continue;
       }
-      return { ok: true, text: parsed.text, usage: parsed.usage };
+      spent = addUsage(spent, parsed.usage);
+      if (!parsed.text) {
+        console.warn(`[chat] LLM trả content rỗng provider=${provider} reasoning_tokens=${parsed.usage.reasoningTokens} completion_tokens=${parsed.usage.completionTokens}`);
+        last = { ok: false, reason: "empty", usage: spent };
+        continue;
+      }
+      return { ok: true, text: parsed.text, usage: spent };
     } catch {
-      last = { ok: false, reason: "timeout" };
+      last = { ok: false, reason: "timeout", usage: spent };
     }
   }
   return last;

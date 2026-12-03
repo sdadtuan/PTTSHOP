@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
 import { answerChat, maskChatText, widgetVisible, type ChatProduct } from "@/lib/chat/answer";
-import { composeChatReply } from "@/lib/chat/compose";
+import { chatUsageDay } from "@/lib/chat/day";
+import { composeChatReply, DAY_TOKEN_CAP_TEXT, SESSION_TOKEN_CAP_TEXT } from "@/lib/chat/compose";
 import { providerReady } from "@/lib/chat/llm";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
@@ -41,7 +42,7 @@ export async function POST(req: Request) {
     if (!limit.ok) return jsonError("Bạn gửi hơi nhanh. Thử lại sau một lát.", 429);
 
     const body = bodySchema.parse(await req.json());
-    const day = new Date().toISOString().slice(0, 10);
+    const day = chatUsageDay();
     const usage = await prisma.chatUsageDay.findUnique({ where: { day } });
 
     const [products, profile] = await Promise.all([
@@ -89,6 +90,7 @@ export async function POST(req: Request) {
       grounded: answer,
       provider,
       zaloUrl: profile.zaloUrl,
+      sessionExists: Boolean(session),
       sessionTokensUsed: session?.tokenCount ?? 0,
       dayTokensUsed: usage?.tokens ?? 0,
       dayCostNanoUsd: usage?.costNanoUsd ?? 0,
@@ -96,8 +98,13 @@ export async function POST(req: Request) {
       dailyTokenBudget: settings?.dailyTokenBudget ?? null,
       dailyCostCapUsdCents: settings?.dailyCostCapUsdCents ?? null,
     });
+    if (composed.source === "day_cap") return jsonError(DAY_TOKEN_CAP_TEXT, 429);
+    if (composed.source === "session_cap") return jsonError(SESSION_TOKEN_CAP_TEXT, 429);
     if (composed.source === "busy") {
       return jsonOk({ text: composed.text, citations: composed.citations, busy: true });
+    }
+    if (composed.source === "llm" || composed.reasoningTokens > 0 || composed.costNanoUsd > 0) {
+      console.info(`[chat] source=${composed.source} tokens=${composed.tokens} reasoning_tokens=${composed.reasoningTokens} cost_nano_usd=${composed.costNanoUsd}`);
     }
     const tokens = composed.tokens;
     const saved = session
