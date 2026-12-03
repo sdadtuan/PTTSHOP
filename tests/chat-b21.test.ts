@@ -146,6 +146,49 @@ describe("chatbot có căn cứ", () => {
     expectSame(grounded, llm);
   });
 
+  it("giá Oversize không bị chữ size trong tên nhận nhầm", async () => {
+    const oversize = { ...shirt, id: "ov", name: "Áo Thun Oversize", slug: "ao-thun-oversize", price: 259000, stock: 400 };
+    const { grounded, llm } = await both("Giá Áo Thun Oversize bao nhiêu?", catalog({ products: [oversize] }));
+    expect(grounded.tool).toBe("get_product");
+    expect(grounded.text).toContain("259.000đ");
+    expect(grounded.citations[0]?.detail).toContain("price=259000");
+    expectSame(grounded, llm);
+  });
+
+  it("tồn Oversize không bị chữ size trong tên nhận nhầm", async () => {
+    const oversize = { ...shirt, id: "ov", name: "Áo Thun Oversize", slug: "ao-thun-oversize", price: 259000, stock: 400 };
+    const { grounded, llm } = await both("Áo Thun Oversize còn hàng không?", catalog({ products: [oversize] }));
+    expect(grounded.tool).toBe("get_product");
+    expect(grounded.text).toContain("Còn 400");
+    expect(grounded.citations[0]?.detail).toContain("stock=400");
+    expectSame(grounded, llm);
+  });
+
+  it("hỏi số đo của Oversize vẫn là nhánh size", async () => {
+    const oversize = { ...shirt, id: "ov", name: "Áo Thun Oversize", slug: "ao-thun-oversize", price: 259000, stock: 400 };
+    const { grounded, llm } = await both("Cao 170 nặng 65 mặc Áo Thun Oversize size nào?", catalog({ products: [oversize] }));
+    expect(grounded.tool).toBe("suggest_size");
+    expect(grounded.text).toContain("không đoán");
+    expect(grounded.text).not.toContain("259.000đ");
+    expectSame(grounded, llm);
+  });
+
+  it("size nào cho áo oversize là nhánh size", async () => {
+    const oversize = { ...shirt, id: "ov", name: "Áo Thun Oversize", slug: "ao-thun-oversize", price: 259000, stock: 400 };
+    const { grounded, llm } = await both("size nào cho áo oversize", catalog({ products: [oversize] }));
+    expect(grounded.tool).toBe("suggest_size");
+    expect(grounded.text).toContain("không đoán");
+    expectSame(grounded, llm);
+  });
+
+  it("cao cấp không bị nhận là hỏi size", async () => {
+    const premium = { ...shirt, id: "hi", name: "Áo cao cấp", slug: "ao-cao-cap", price: 150000, stock: 8 };
+    const { grounded, llm } = await both("Giá áo cao cấp bao nhiêu?", catalog({ products: [premium] }));
+    expect(grounded.tool).toBe("get_product");
+    expect(grounded.text).toContain("150.000đ");
+    expectSame(grounded, llm);
+  });
+
   it("có bảng size vẫn không suy ra size từ chiều cao", async () => {
     const withChart = { ...shirt, sizeChart: { columns: ["Size", "Ngực"], rows: [["M", "100"]] } };
     const { grounded, llm } = await both("Cao 170 nặng 65 size nào?", catalog({ products: [withChart, pants, demo] }), "p1");

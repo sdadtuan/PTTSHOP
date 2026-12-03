@@ -76,6 +76,16 @@ function publicProducts(catalog: ChatCatalog) {
   return catalog.products.filter((item) => item.forSale && !item.isDemo && item.stock > 0);
 }
 
+/** "size" phải là một từ. "cao"/"nặng" chỉ khi có số đo, không ăn "Oversize" hay "cao cấp". */
+function asksSize(message: string) {
+  if (/\bsize\b/i.test(message)) return true;
+  const text = message.toLowerCase();
+  if (/chiều cao|cân nặng|số đo/.test(text)) return true;
+  if (/cao\s*\d/.test(text)) return true;
+  if (/nặng\s*\d/.test(text)) return true;
+  return false;
+}
+
 function findProduct(catalog: ChatCatalog, message: string, contextProductId?: string | null) {
   if (contextProductId) {
     const byId = catalog.products.find((item) => item.id === contextProductId);
@@ -151,7 +161,7 @@ export function answerChat(input: { message: string; contextProductId?: string |
     };
   }
 
-  if (/size|cao|nặng|số đo/i.test(message)) {
+  if (asksSize(message)) {
     const product = findProduct(input.catalog, message, input.contextProductId);
     if (!product?.sizeChart || product.sizeChart.rows.length === 0) {
       return {
