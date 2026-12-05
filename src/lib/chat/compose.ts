@@ -81,6 +81,17 @@ export async function composeChatReply(input: {
       source: "busy" as const,
     };
   }
+  if (input.grounded.tool === "handoff_zalo" || input.grounded.tool === "lookup_order" || input.grounded.tool === "greeting") {
+    return {
+      text: input.grounded.text,
+      citations: input.grounded.citations,
+      tool: input.grounded.tool,
+      tokens: estimate,
+      costNanoUsd: 0,
+      reasoningTokens: 0,
+      source: "direct" as const,
+    };
+  }
   if (provider === "mock" || provider === "") {
     return {
       text: input.grounded.text,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { answerChat, estimateTokens, maskChatText, widgetVisible, type ChatAnswer, type ChatCatalog } from "@/lib/chat/answer";
 import { composeChatReply } from "@/lib/chat/compose";
 import type { ChatFetch } from "@/lib/chat/llm";
+import { productSlugFromPath } from "@/lib/chat/path";
 
 const llmEnv = { OPENAI_API_KEY: "test-key", CHAT_LLM_MODEL: "gpt-6-luna" };
 
@@ -39,7 +40,8 @@ async function both(message: string, catalog: ChatCatalog, contextProductId?: st
 }
 
 function expectSame(grounded: ChatAnswer, llm: { text: string; tool: string | null; citations: ChatAnswer["citations"]; source: string }) {
-  expect(llm.source).toBe("llm");
+  const direct = grounded.tool === "handoff_zalo" || grounded.tool === "lookup_order" || grounded.tool === "greeting";
+  expect(llm.source).toBe(direct ? "direct" : "llm");
   expect(llm.text).toBe(grounded.text);
   expect(llm.tool).toBe(grounded.tool);
   expect(llm.citations).toEqual(grounded.citations);
@@ -250,5 +252,91 @@ describe("chatbot có căn cứ", () => {
     expect(masked).not.toContain("0900000001");
     expect(masked).not.toContain("a@pttshop.vn");
     expect(estimateTokens("abcd")).toBe(1);
+  });
+
+  it("khớp tên thiếu từ của hoodie", async () => {
+    const hoodie = { ...shirt, id: "h1", name: "Áo Hoodie Essential Form Rộng", slug: "ao-hoodie-essential", price: 599000, stock: 625 };
+    const demoHoodie = { ...hoodie, id: "hd", slug: "demo-hoodie", isDemo: true, price: 1 };
+    const hidden = { ...hoodie, id: "hh", slug: "ao-hoodie-an", forSale: false, price: 1 };
+    const { grounded, llm } = await both("Giá Áo Hoodie Essential bao nhiêu?", catalog({ products: [hoodie, demoHoodie, hidden, pants] }));
+    expect(grounded.tool).toBe("get_product");
+    expect(grounded.text).toContain("599.000đ");
+    expect(grounded.text).not.toContain("1đ");
+    expect(grounded.citations[0]?.detail).toContain("price=599000");
+    expectSame(grounded, llm);
+  });
+
+  it("một hoodie thì tên tắt ra giá, hai hoodie hòa điểm thì hỏi lại", () => {
+    const wide = { ...shirt, id: "h1", name: "Áo Hoodie Essential Form Rộng", slug: "ao-hoodie-essential", price: 599000, stock: 625 };
+    const boxy = { ...shirt, id: "h2", name: "Áo Hoodie Boxy", slug: "ao-hoodie-boxy", price: 490000, stock: 10 };
+    const only = answerChat({ message: "áo hoodie giá bao nhiêu", catalog: catalog({ products: [wide, pants] }) });
+    expect(only.text).toContain("599.000đ");
+    const tie = answerChat({ message: "áo hoodie giá bao nhiêu", catalog: catalog({ products: [wide, boxy] }) });
+    expect(tie.text).toContain("Áo Hoodie Essential Form Rộng");
+    expect(tie.text).toContain("Áo Hoodie Boxy");
+    expect(tie.text).toContain("?");
+    expect(tie.text).not.toContain("599.000đ");
+    expect(tie.text).not.toContain("490.000đ");
+  });
+
+  it("trên PDP lấy giá theo slug, slug demo hoặc lạ thì bỏ", () => {
+    const wide = { ...shirt, id: "h1", name: "Áo Hoodie Essential Form Rộng", slug: "ao-hoodie-essential", price: 599000, stock: 625 };
+    const demoHoodie = { ...wide, id: "hd", slug: "demo-hoodie", isDemo: true, price: 1 };
+    const onPage = answerChat({
+      message: "giá bao nhiêu?",
+      contextProductSlug: "ao-hoodie-essential",
+      catalog: catalog({ products: [wide, pants, demoHoodie] }),
+    });
+    expect(onPage.text).toContain("599.000đ");
+    expect(onPage.citations[0]?.detail).toContain("ao-hoodie-essential");
+    const demoSlug = answerChat({
+      message: "giá bao nhiêu?",
+      contextProductSlug: "demo-hoodie",
+      catalog: catalog({ products: [wide, demoHoodie] }),
+    });
+    expect(demoSlug.text).not.toContain("599.000đ");
+    expect(demoSlug.text).not.toContain("1đ");
+    const unknown = answerChat({
+      message: "giá bao nhiêu?",
+      contextProductSlug: "khong-co",
+      catalog: catalog({ products: [wide] }),
+    });
+    expect(unknown.text).not.toContain("599.000đ");
+    expect(productSlugFromPath("/san-pham/ao-hoodie-essential")).toBe("ao-hoodie-essential");
+    expect(productSlugFromPath("/san-pham")).toBeNull();
+    expect(productSlugFromPath("/gio-hang")).toBeNull();
+  });
+
+  it("xin chào trả lời chào và không gọi LLM", async () => {
+    let calls = 0;
+    const grounded = answerChat({ message: "xin chào", catalog: catalog() });
+    const llm = await composeChatReply({
+      message: "xin chào",
+      grounded,
+      provider: "openai",
+      env: llmEnv,
+      fetchImpl: async () => {
+        calls += 1;
+        throw new Error("không được gọi");
+      },
+      zaloUrl: null,
+      sessionTokensUsed: 0,
+      dayTokensUsed: 0,
+      dayCostNanoUsd: 0,
+      sessionTokenBudget: null,
+      dailyTokenBudget: null,
+      dailyCostCapUsdCents: null,
+    });
+    expect(calls).toBe(0);
+    expect(llm.source).toBe("direct");
+    expect(grounded.text).toContain("giá");
+    expect(grounded.text).toContain("tồn");
+    expect(grounded.text).toContain("size");
+    expect(grounded.text).toContain("tra đơn");
+    expect(grounded.text).toContain("gặp nhân viên");
+    expect(grounded.text).not.toContain("chưa có thông tin");
+    for (const message of ["chào shop", "hi", "hello"]) {
+      expect(answerChat({ message, catalog: catalog() }).tool).toBe("greeting");
+    }
   });
 });

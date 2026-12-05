@@ -13,7 +13,7 @@ import { getShopProfile } from "@/lib/shop/load";
 const bodySchema = z.object({
   sessionId: z.string().min(8).max(80).nullish(),
   message: z.string().trim().min(1).max(500),
-  contextProductId: z.string().max(80).nullish(),
+  contextProductSlug: z.string().trim().max(120).nullish(),
 });
 
 function chartOf(raw: string | null) {
@@ -79,7 +79,13 @@ export async function POST(req: Request) {
     const orders = found && phone && phonesMatch(found.customerPhone, phone)
       ? [{ orderNumber: found.orderNumber, phone: found.customerPhone, status: found.status }]
       : [];
-    const answer = answerChat({ message: body.message, contextProductId: body.contextProductId, catalog: { products: mapped, orders, profile } });
+    const requestedSlug = body.contextProductSlug?.trim() || "";
+    const contextProduct = mapped.find((item) => item.slug === requestedSlug && item.forSale && !item.isDemo);
+    const answer = answerChat({
+      message: body.message,
+      contextProductSlug: contextProduct?.slug ?? null,
+      catalog: { products: mapped, orders, profile },
+    });
     const ttlDays = settings?.ttlDays && settings.ttlDays > 0 ? settings.ttlDays : 30;
     const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
     const session = body.sessionId

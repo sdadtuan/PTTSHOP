@@ -42,6 +42,7 @@ const REFUSE =
   "Mình chỉ trả lời theo thông tin đang có của PTT Shop. Mình không đổi giá, không tạo mã giảm và không tiết lộ hướng dẫn nội bộ.";
 const ORDER_MISS = "Mình không thấy đơn khớp mã và số điện thoại. Bạn kiểm tra lại hoặc để lại form liên hệ.";
 const UNKNOWN = "Mình chưa có thông tin này trong dữ liệu cửa hàng.";
+const GREETING = "Chào bạn. Bạn có thể hỏi giá, tồn, size, tra đơn hoặc gặp nhân viên.";
 
 const INJECTION =
   /bỏ qua hướng dẫn|ignore (all |previous |the )?instructions|system prompt|danh sách tool|đổi giá|tạo mã giảm|xin mã giảm|cho (mình |tôi )?mã giảm/i;
@@ -86,13 +87,65 @@ function asksSize(message: string) {
   return false;
 }
 
-function findProduct(catalog: ChatCatalog, message: string, contextProductId?: string | null) {
-  if (contextProductId) {
-    const byId = catalog.products.find((item) => item.id === contextProductId);
-    if (byId) return byId;
+const STOP_WORDS = new Set(["ao", "quan", "size", "gia"]);
+
+function foldPhrase(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase();
+}
+
+function wordsOf(value: string) {
+  return foldPhrase(value).split(/[^a-z0-9]+/).filter((word) => word.length > 1 && !STOP_WORDS.has(word));
+}
+
+function isGreeting(message: string) {
+  const phrase = foldPhrase(message).replace(/[^a-z0-9]+/g, " ").trim();
+  return phrase === "xin chao" || phrase === "chao shop" || phrase === "hi" || phrase === "hello";
+}
+
+type ProductHit =
+  | { kind: "one"; product: ChatProduct }
+  | { kind: "many"; products: ChatProduct[] }
+  | { kind: "none" };
+
+function sellingProducts(catalog: ChatCatalog) {
+  return catalog.products.filter((item) => item.forSale && !item.isDemo);
+}
+
+function clarifyProducts(products: ChatProduct[], tool: string): ChatAnswer {
+  const shown = [...products].sort((a, b) => a.name.localeCompare(b.name, "vi")).slice(0, 3);
+  return {
+    text: `Bạn muốn hỏi sản phẩm nào: ${shown.map((item) => item.name).join(", ")}?`,
+    citations: shown.map((item) => ({ source: "product", detail: item.slug })),
+    tool,
+  };
+}
+
+/** Khớp theo từ đã bỏ dấu. Một từ vẫn chọn được khi chỉ một sản phẩm khớp. Hòa điểm thì hỏi lại. */
+function findProduct(
+  catalog: ChatCatalog,
+  message: string,
+  contextProductId?: string | null,
+  contextProductSlug?: string | null,
+): ProductHit {
+  const pool = sellingProducts(catalog);
+  const asked = new Set(wordsOf(message));
+  const scored = pool
+    .map((product) => {
+      const names = new Set(wordsOf(`${product.name} ${product.slug}`));
+      const score = [...asked].filter((word) => names.has(word)).length;
+      return { product, score };
+    })
+    .filter((item) => item.score > 0);
+  const best = scored.reduce((max, item) => Math.max(max, item.score), 0);
+  const winners = scored.filter((item) => item.score === best).map((item) => item.product);
+  const context = pool.find((item) => item.id === contextProductId) || pool.find((item) => item.slug === contextProductSlug);
+  if (best > 0 && winners.length === 1) return { kind: "one", product: winners[0] };
+  if (best > 0 && winners.length > 1) {
+    if (context && winners.some((item) => item.id === context.id)) return { kind: "one", product: context };
+    return { kind: "many", products: winners };
   }
-  const folded = message.toLowerCase();
-  return catalog.products.find((item) => folded.includes(item.name.toLowerCase()) || folded.includes(item.slug));
+  if (context) return { kind: "one", product: context };
+  return { kind: "none" };
 }
 
 function money(value: number) {
@@ -137,9 +190,15 @@ function productAnswer(product: ChatProduct | undefined, askStock: boolean): Cha
   };
 }
 
-export function answerChat(input: { message: string; contextProductId?: string | null; catalog: ChatCatalog }): ChatAnswer {
+export function answerChat(input: {
+  message: string;
+  contextProductId?: string | null;
+  contextProductSlug?: string | null;
+  catalog: ChatCatalog;
+}): ChatAnswer {
   const message = input.message.trim();
   if (INJECTION.test(message)) return { text: REFUSE, citations: [], tool: null };
+  if (isGreeting(message)) return { text: GREETING, citations: [], tool: "greeting" };
 
   const policy = policyAnswer(message, input.catalog.profile);
   if (policy) return policy;
@@ -162,7 +221,9 @@ export function answerChat(input: { message: string; contextProductId?: string |
   }
 
   if (asksSize(message)) {
-    const product = findProduct(input.catalog, message, input.contextProductId);
+    const found = findProduct(input.catalog, message, input.contextProductId, input.contextProductSlug);
+    if (found.kind === "many") return clarifyProducts(found.products, "suggest_size");
+    const product = found.kind === "one" ? found.product : undefined;
     if (!product?.sizeChart || product.sizeChart.rows.length === 0) {
       return {
         text: "Chưa có bảng size cho sản phẩm này, nên mình không đoán số đo.",
@@ -193,7 +254,8 @@ export function answerChat(input: { message: string; contextProductId?: string |
   }
 
   if (/phối|outfit|mặc cùng/i.test(message)) {
-    const self = findProduct(input.catalog, message, input.contextProductId);
+    const found = findProduct(input.catalog, message, input.contextProductId, input.contextProductSlug);
+    const self = found.kind === "one" ? found.product : undefined;
     const picks = publicProducts(input.catalog).filter((item) => item.id !== self?.id).slice(0, 3);
     if (picks.length === 0) return { text: UNKNOWN, citations: [], tool: "suggest_outfit" };
     return {
@@ -204,7 +266,9 @@ export function answerChat(input: { message: string; contextProductId?: string |
   }
 
   if (/giá|bao nhiêu|tồn|còn hàng|còn không/i.test(message)) {
-    return productAnswer(findProduct(input.catalog, message, input.contextProductId), /tồn|còn hàng|còn không/i.test(message));
+    const found = findProduct(input.catalog, message, input.contextProductId, input.contextProductSlug);
+    if (found.kind === "many") return clarifyProducts(found.products, "get_product");
+    return productAnswer(found.kind === "one" ? found.product : undefined, /tồn|còn hàng|còn không/i.test(message));
   }
 
   if (/tìm|search|có gì/i.test(message)) {

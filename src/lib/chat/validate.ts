@@ -23,6 +23,14 @@ function numbers(value: string) {
   return foldThousands(value).match(/\d+/g) ?? [];
 }
 
+function moneyAmounts(value: string) {
+  return [...foldThousands(value).matchAll(/(\d+)\s*đ/gi)].map((match) => match[1]);
+}
+
+function urls(value: string) {
+  return [...value.matchAll(/https?:\/\/[^\s)]+/gi)].map((match) => match[0].replace(/[.,!?;:]+$/g, ""));
+}
+
 function sizes(value: string) {
   const found = new Set<string>();
   for (const match of value.matchAll(/\b(XXL|XL|XS)\b/gi)) found.add(match[1].toUpperCase());
@@ -52,5 +60,9 @@ export function validateLlmReply(reply: string, allowed: string) {
   const allowedSizes = new Set(sizes(allowed));
   const extraSize = sizes(text).find((item) => !allowedSizes.has(item));
   if (extraSize) return { ok: false as const, reason: "size" };
+  const keptMoney = new Set(moneyAmounts(text));
+  if (moneyAmounts(allowed).some((amount) => !keptMoney.has(amount))) return { ok: false as const, reason: "number" };
+  const keptUrls = new Set(urls(text));
+  if (urls(allowed).some((url) => !keptUrls.has(url))) return { ok: false as const, reason: "link" };
   return { ok: true as const, text };
 }

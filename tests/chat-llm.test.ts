@@ -148,7 +148,14 @@ describe("validator và trần LLM", () => {
       expect(url).toBe("https://api.openai.com/v1/chat/completions");
       expect(init.headers.Authorization).toBe("Bearer test-key");
       expect(init.body).not.toContain("0900000001");
-      const body = JSON.parse(init.body) as { reasoning_effort: string; max_completion_tokens: number };
+      const body = JSON.parse(init.body) as {
+        reasoning_effort: string;
+        max_completion_tokens: number;
+        messages: { role: string; content: string }[];
+      };
+      const system = body.messages.find((item) => item.role === "system")?.content || "";
+      expect(system).toContain("Giữ nguyên mọi số tiền");
+      expect(system).toContain("liên kết đã có");
       expect(body.reasoning_effort).toBe(OPENAI_REASONING_EFFORT);
       expect(body.max_completion_tokens).toBe(OPENAI_MAX_COMPLETION_TOKENS);
       return reply("Áo thun nam basic: 199.000đ.")(url, init);
@@ -267,6 +274,62 @@ describe("validator và trần LLM", () => {
     expect(result.reasoningTokens).toBe(440);
     expect(result.tokens).toBe(30 + 440);
     expect(result.costNanoUsd).toBe(30 * 100 + 440 * 500);
+  });
+
+  it("LLM bỏ số tiền thì dùng câu grounded", async () => {
+    const hoodie = { ...shirt, id: "h", name: "Áo Hoodie Essential Form Rộng", slug: "ao-hoodie-essential", price: 599000, stock: 625 };
+    const message = "Giá Áo Hoodie Essential bao nhiêu?";
+    const grounded = answerChat({ message, catalog: { ...catalog, products: [hoodie] } });
+    let calls = 0;
+    const result = await composeChatReply({
+      message,
+      grounded,
+      provider: "openai",
+      env,
+      fetchImpl: async (url, init) => {
+        calls += 1;
+        return reply("Áo Hoodie Essential còn hàng.")(url, init);
+      },
+      zaloUrl: null,
+      sessionTokensUsed: 0,
+      dayTokensUsed: 0,
+      dayCostNanoUsd: 0,
+      sessionTokenBudget: null,
+      dailyTokenBudget: null,
+      dailyCostCapUsdCents: null,
+    });
+    expect(calls).toBe(1);
+    expect(result.source).toBe("fallback");
+    expect(result.text).toContain("599.000đ");
+    expect(result.text).not.toBe("Áo Hoodie Essential còn hàng.");
+  });
+
+  it("gặp nhân viên không gọi LLM và giữ nguyên link Zalo", async () => {
+    let calls = 0;
+    const message = "Cho mình gặp nhân viên";
+    const withZalo: ChatCatalog = { ...catalog, profile: { ...catalog.profile, zaloUrl: "https://zalo.me/ptt" } };
+    const grounded = answerChat({ message, catalog: withZalo });
+    const result = await composeChatReply({
+      message,
+      grounded,
+      provider: "openai",
+      env,
+      fetchImpl: async () => {
+        calls += 1;
+        throw new Error("không được gọi");
+      },
+      zaloUrl: "https://zalo.me/ptt",
+      sessionTokensUsed: 0,
+      dayTokensUsed: 0,
+      dayCostNanoUsd: 0,
+      sessionTokenBudget: null,
+      dailyTokenBudget: null,
+      dailyCostCapUsdCents: null,
+    });
+    expect(calls).toBe(0);
+    expect(result.source).toBe("direct");
+    expect(result.text).toContain("https://zalo.me/ptt");
+    expect(validateLlmReply("Bạn nhắn Zalo nhé.", "Bạn có thể nhắn Zalo tại https://zalo.me/ptt.").ok).toBe(false);
   });
 
   it("ngày trần qua mốc 00:00 giờ Việt Nam", () => {

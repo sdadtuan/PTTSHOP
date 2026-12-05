@@ -3,13 +3,15 @@
 import { usePathname } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { MessageCircle, X } from "lucide-react";
+import { productSlugFromPath } from "@/lib/chat/path";
 
 type Citation = { source: string; detail: string };
 type Turn = { role: "user" | "assistant"; text: string; citations?: Citation[] };
 
 /** Nằm phía trên thanh mua dính và banner cookie, không đè nút đặt hàng. */
-export function ChatWidget({ productId }: { productId?: string }) {
+export function ChatWidget() {
   const pathname = usePathname();
+  const productSlug = productSlugFromPath(pathname);
   const [open, setOpen] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -30,7 +32,7 @@ export function ChatWidget({ productId }: { productId?: string }) {
         body: JSON.stringify({
           ...(sessionId ? { sessionId } : {}),
           message,
-          ...(productId ? { contextProductId: productId } : {}),
+          ...(productSlug ? { contextProductSlug: productSlug } : {}),
         }),
       });
       const data = await res.json();
