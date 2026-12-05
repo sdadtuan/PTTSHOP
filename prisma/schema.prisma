@@ -1275,6 +1275,8 @@ model ChatSettings {
   provider           String  @default("")
   sessionTokenBudget Int?
   dailyTokenBudget   Int?
+  /// Trần chi phí mỗi ngày, cent USD. Null = chỉ dùng trần token.
+  dailyCostCapUsdCents Int?
   ttlDays            Int     @default(30)
 }
 
@@ -1303,9 +1305,11 @@ model ChatMessage {
 }
 
 model ChatUsageDay {
-  id     String @id @default(cuid())
-  day    String @unique
-  tokens Int    @default(0)
+  id          String @id @default(cuid())
+  day         String @unique
+  tokens      Int    @default(0)
+  /// Nano-USD (1e-9 USD) đã tính từ usage của provider.
+  costNanoUsd Int    @default(0)
 }
 
 /// One purchase signal per order and channel. eventId is the order number.

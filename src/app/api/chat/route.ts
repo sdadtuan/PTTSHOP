@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
-import { answerChat, estimateTokens, maskChatText, tokenBudget, widgetVisible, type ChatProduct } from "@/lib/chat/answer";
+import { answerChat, maskChatText, widgetVisible, type ChatProduct } from "@/lib/chat/answer";
+import { chatUsageDay } from "@/lib/chat/day";
+import { composeChatReply, DAY_TOKEN_CAP_TEXT, SESSION_TOKEN_CAP_TEXT } from "@/lib/chat/compose";
+import { providerReady } from "@/lib/chat/llm";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import { publicCatalogWhere } from "@/lib/catalog-visibility";
@@ -10,7 +13,7 @@ import { getShopProfile } from "@/lib/shop/load";
 const bodySchema = z.object({
   sessionId: z.string().min(8).max(80).nullish(),
   message: z.string().trim().min(1).max(500),
-  contextProductId: z.string().max(80).nullish(),
+  contextProductSlug: z.string().trim().max(120).nullish(),
 });
 
 function chartOf(raw: string | null) {
@@ -27,18 +30,20 @@ function chartOf(raw: string | null) {
 export async function POST(req: Request) {
   try {
     const settings = await prisma.chatSettings.findUnique({ where: { id: "default" } });
-    if (!widgetVisible({ enabled: settings?.enabled === true, provider: settings?.provider || "" })) {
+    const provider = settings?.provider || "";
+    const keyConfigured = providerReady(provider);
+    if (!widgetVisible({ enabled: settings?.enabled === true, provider, keyConfigured })) {
+      if (settings?.enabled === true && provider.trim() && provider !== "mock") {
+        console.warn(`[chat] ẩn widget vì provider ${provider} chưa có key`);
+      }
       return jsonOk({ hidden: true });
     }
     const limit = rateLimit(clientKey(req, "chat"), 12, 60_000);
     if (!limit.ok) return jsonError("Bạn gửi hơi nhanh. Thử lại sau một lát.", 429);
 
     const body = bodySchema.parse(await req.json());
-    const day = new Date().toISOString().slice(0, 10);
+    const day = chatUsageDay();
     const usage = await prisma.chatUsageDay.findUnique({ where: { day } });
-    const sessionBudget = tokenBudget(settings?.sessionTokenBudget, 4000);
-    const dayBudget = tokenBudget(settings?.dailyTokenBudget, 20000);
-    if ((usage?.tokens || 0) >= dayBudget) return jsonError("Hôm nay trợ lý đã hết lượt.", 429);
 
     const [products, profile] = await Promise.all([
       prisma.product.findMany({
@@ -74,29 +79,55 @@ export async function POST(req: Request) {
     const orders = found && phone && phonesMatch(found.customerPhone, phone)
       ? [{ orderNumber: found.orderNumber, phone: found.customerPhone, status: found.status }]
       : [];
-    const answer = answerChat({ message: body.message, contextProductId: body.contextProductId, catalog: { products: mapped, orders, profile } });
-    const tokens = estimateTokens(body.message) + estimateTokens(answer.text);
+    const requestedSlug = body.contextProductSlug?.trim() || "";
+    const contextProduct = mapped.find((item) => item.slug === requestedSlug && item.forSale && !item.isDemo);
+    const answer = answerChat({
+      message: body.message,
+      contextProductSlug: contextProduct?.slug ?? null,
+      catalog: { products: mapped, orders, profile },
+    });
     const ttlDays = settings?.ttlDays && settings.ttlDays > 0 ? settings.ttlDays : 30;
     const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
     const session = body.sessionId
       ? await prisma.chatSession.findFirst({ where: { id: body.sessionId, deletedAt: null, expiresAt: { gt: new Date() } } })
       : null;
-    if (session && session.tokenCount + tokens > sessionBudget) return jsonError("Phiên này đã hết lượt.", 429);
+    const composed = await composeChatReply({
+      message: body.message,
+      grounded: answer,
+      provider,
+      zaloUrl: profile.zaloUrl,
+      sessionExists: Boolean(session),
+      sessionTokensUsed: session?.tokenCount ?? 0,
+      dayTokensUsed: usage?.tokens ?? 0,
+      dayCostNanoUsd: usage?.costNanoUsd ?? 0,
+      sessionTokenBudget: settings?.sessionTokenBudget ?? null,
+      dailyTokenBudget: settings?.dailyTokenBudget ?? null,
+      dailyCostCapUsdCents: settings?.dailyCostCapUsdCents ?? null,
+    });
+    if (composed.source === "day_cap") return jsonError(DAY_TOKEN_CAP_TEXT, 429);
+    if (composed.source === "session_cap") return jsonError(SESSION_TOKEN_CAP_TEXT, 429);
+    if (composed.source === "busy") {
+      return jsonOk({ text: composed.text, citations: composed.citations, busy: true });
+    }
+    if (composed.source === "llm" || composed.reasoningTokens > 0 || composed.costNanoUsd > 0) {
+      console.info(`[chat] source=${composed.source} tokens=${composed.tokens} reasoning_tokens=${composed.reasoningTokens} cost_nano_usd=${composed.costNanoUsd}`);
+    }
+    const tokens = composed.tokens;
     const saved = session
       ? await prisma.chatSession.update({ where: { id: session.id }, data: { tokenCount: { increment: tokens } } })
       : await prisma.chatSession.create({ data: { tokenCount: tokens, expiresAt } });
     await prisma.chatMessage.createMany({
       data: [
         { sessionId: saved.id, role: "user", content: maskChatText(body.message) },
-        { sessionId: saved.id, role: "assistant", content: maskChatText(answer.text), citationsJson: JSON.stringify(answer.citations) },
+        { sessionId: saved.id, role: "assistant", content: maskChatText(composed.text), citationsJson: JSON.stringify(composed.citations) },
       ],
     });
     await prisma.chatUsageDay.upsert({
       where: { day },
-      create: { day, tokens },
-      update: { tokens: { increment: tokens } },
+      create: { day, tokens, costNanoUsd: composed.costNanoUsd },
+      update: { tokens: { increment: tokens }, costNanoUsd: { increment: composed.costNanoUsd } },
     });
-    return jsonOk({ sessionId: saved.id, text: answer.text, citations: answer.citations });
+    return jsonOk({ sessionId: saved.id, text: composed.text, citations: composed.citations });
   } catch (err) {
     return handleApiError(err);
   }
