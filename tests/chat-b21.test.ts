@@ -307,6 +307,48 @@ describe("chatbot có căn cứ", () => {
     expect(productSlugFromPath("/gio-hang")).toBeNull();
   });
 
+  it("trên PDP một từ màu không kéo sang sản phẩm khác", () => {
+    const hoodie = { ...shirt, id: "h1", name: "Áo Hoodie Essential Form Rộng", slug: "ao-hoodie-essential", price: 599000, stock: 625 };
+    const black = { ...shirt, id: "den", name: "Áo Thun Đen", slug: "ao-thun-den", price: 219000, stock: 8 };
+    const products = [hoodie, black];
+    const onPage = answerChat({
+      message: "màu đen còn không",
+      contextProductSlug: "ao-hoodie-essential",
+      catalog: catalog({ products }),
+    });
+    expect(onPage.text).toContain("Áo Hoodie Essential Form Rộng");
+    expect(onPage.text).toContain("Còn 625");
+    expect(onPage.text).not.toContain("Áo Thun Đen");
+    expect(onPage.text).not.toContain("219.000đ");
+    const byId = answerChat({
+      message: "màu đen còn không",
+      contextProductId: "h1",
+      catalog: catalog({ products }),
+    });
+    expect(byId.citations[0]?.detail).toContain("ao-hoodie-essential");
+  });
+
+  it("trên PDP tên đủ hai từ thì trả sản phẩm được nêu", () => {
+    const hoodie = { ...shirt, id: "h1", name: "Áo Hoodie Essential Form Rộng", slug: "ao-hoodie-essential", price: 599000, stock: 625 };
+    const oversize = { ...shirt, id: "ov", name: "Áo Thun Oversize", slug: "ao-thun-oversize", price: 259000, stock: 400 };
+    const onPage = answerChat({
+      message: "giá Áo Thun Oversize bao nhiêu",
+      contextProductSlug: "ao-hoodie-essential",
+      catalog: catalog({ products: [hoodie, oversize] }),
+    });
+    expect(onPage.text).toContain("Áo Thun Oversize");
+    expect(onPage.text).toContain("259.000đ");
+    expect(onPage.text).not.toContain("599.000đ");
+  });
+
+  it("không có ngữ cảnh thì còn hàng không không chọn sản phẩm", () => {
+    const reply = answerChat({ message: "còn hàng không", catalog: catalog() });
+    expect(reply.text).toContain("chưa có thông tin");
+    expect(reply.text).not.toContain("199.000đ");
+    expect(reply.text).not.toContain("299.000đ");
+    expect(reply.citations).toEqual([]);
+  });
+
   it("xin chào trả lời chào và không gọi LLM", async () => {
     let calls = 0;
     const grounded = answerChat({ message: "xin chào", catalog: catalog() });

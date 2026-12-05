@@ -87,7 +87,10 @@ function asksSize(message: string) {
   return false;
 }
 
-const STOP_WORDS = new Set(["ao", "quan", "size", "gia"]);
+const STOP_WORDS = new Set([
+  "ao", "quan", "size", "gia",
+  "bao", "nhieu", "con", "hang", "khong", "co", "cho", "minh", "ban", "shop", "san", "pham", "nao", "the", "nhe", "a", "oi",
+]);
 
 function foldPhrase(value: string) {
   return value.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase();
@@ -120,7 +123,7 @@ function clarifyProducts(products: ChatProduct[], tool: string): ChatAnswer {
   };
 }
 
-/** Khớp theo từ đã bỏ dấu. Một từ vẫn chọn được khi chỉ một sản phẩm khớp. Hòa điểm thì hỏi lại. */
+/** Khớp theo từ đã bỏ dấu. Không có trang đang xem thì một từ vẫn chọn được khi chỉ một sản phẩm khớp. Có trang đang xem thì một từ không kéo sang sản phẩm khác. */
 function findProduct(
   catalog: ChatCatalog,
   message: string,
@@ -129,23 +132,27 @@ function findProduct(
 ): ProductHit {
   const pool = sellingProducts(catalog);
   const asked = new Set(wordsOf(message));
-  const scored = pool
-    .map((product) => {
-      const names = new Set(wordsOf(`${product.name} ${product.slug}`));
-      const score = [...asked].filter((word) => names.has(word)).length;
-      return { product, score };
-    })
-    .filter((item) => item.score > 0);
+  const scored = pool.map((product) => {
+    const names = new Set(wordsOf(`${product.name} ${product.slug}`));
+    const score = [...asked].filter((word) => names.has(word)).length;
+    return { product, score };
+  });
   const best = scored.reduce((max, item) => Math.max(max, item.score), 0);
-  const winners = scored.filter((item) => item.score === best).map((item) => item.product);
   const context = pool.find((item) => item.id === contextProductId) || pool.find((item) => item.slug === contextProductSlug);
-  if (best > 0 && winners.length === 1) return { kind: "one", product: winners[0] };
-  if (best > 0 && winners.length > 1) {
-    if (context && winners.some((item) => item.id === context.id)) return { kind: "one", product: context };
-    return { kind: "many", products: winners };
+  if (context) {
+    const contextScore = scored.find((item) => item.product.id === context.id)?.score ?? 0;
+    if (contextScore >= best || best <= 1) return { kind: "one", product: context };
+    const clearer = scored.filter((item) => item.product.id !== context.id && item.score >= 2 && item.score > contextScore);
+    const clearerBest = clearer.reduce((max, item) => Math.max(max, item.score), 0);
+    const winners = clearer.filter((item) => item.score === clearerBest).map((item) => item.product);
+    if (winners.length === 1) return { kind: "one", product: winners[0] };
+    if (winners.length > 1) return { kind: "many", products: winners };
+    return { kind: "one", product: context };
   }
-  if (context) return { kind: "one", product: context };
-  return { kind: "none" };
+  if (best <= 0) return { kind: "none" };
+  const winners = scored.filter((item) => item.score === best).map((item) => item.product);
+  if (winners.length === 1) return { kind: "one", product: winners[0] };
+  return { kind: "many", products: winners };
 }
 
 function money(value: number) {
