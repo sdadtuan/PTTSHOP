@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement, act } from "react";
+import { createElement, act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShopProfileProvider } from "@/components/cms/shop-profile-context";
@@ -61,8 +61,9 @@ describe("hộp thoại trợ lý", () => {
   });
 
   async function render(zaloUrl: string | null = null) {
+    const Provider = ShopProfileProvider as (props: { value: ShopProfile }) => ReactElement;
     await act(async () => {
-      root.render(createElement(ShopProfileProvider, { value: { ...profile, zaloUrl } }, createElement(ChatWidget)));
+      root.render(createElement(Provider, { value: { ...profile, zaloUrl } }, createElement(ChatWidget)));
     });
   }
 
