@@ -16,6 +16,8 @@ export type ChatProduct = {
   isDemo: boolean;
   forSale: boolean;
   sizeChart: ChatSizeChart | null;
+  /** Nhãn đã duyệt. Nháp không được đưa vào. */
+  advisory?: string[];
 };
 
 export type ChatOrder = {
@@ -233,7 +235,7 @@ export function answerChat(input: {
     const product = found.kind === "one" ? found.product : undefined;
     if (!product?.sizeChart || product.sizeChart.rows.length === 0) {
       return {
-        text: "Chưa có bảng size cho sản phẩm này, nên mình không đoán số đo.",
+        text: "Chưa có bảng size, bạn nhắn Zalo để được tư vấn, mình không đoán số đo.",
         citations: product ? [{ source: "product", detail: `${product.slug} sizeChart=null` }] : [],
         tool: "suggest_size",
       };
