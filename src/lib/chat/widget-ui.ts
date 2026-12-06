@@ -1,6 +1,6 @@
 export const CHAT_STORAGE_KEY = "ptt-chat-session";
 
-export const CHAT_GREETING = "Chào bạn, mình là trợ lý PTT Shop. Mình trả lời về giá, tồn, size và đơn hàng.";
+export const CHAT_GREETING = "Chào bạn, mình là trợ lý PTT Shop. Mình trả lời về giá, còn hàng, size và đơn hàng.";
 
 export const ORDER_DRAFT = "Tra đơn PTT... số điện thoại 0...";
 
@@ -28,6 +28,64 @@ export const EMPTY_CHAT: ChatStored = {
 
 export type ChatPiece = { kind: "text"; text: string } | { kind: "link"; href: string; text: string };
 
+const PAGE_LABELS: Record<string, string> = {
+  "/": "Trang chủ",
+  "/bo-suu-tap": "Bộ sưu tập",
+  "/san-pham": "Sản phẩm",
+  "/danh-gia": "Đánh Giá",
+  "/ve-chung-toi": "Về chúng tôi",
+  "/lien-he": "Liên hệ",
+  "/tai-khoan": "Tài khoản",
+  "/yeu-thich": "Yêu thích",
+  "/tra-cuu-don": "Tra cứu đơn hàng",
+  "/gio-hang": "Giỏ hàng",
+  "/thanh-toan": "Thanh toán",
+  "/tin-tuc": "Tin tức",
+  "/tuyen-dung": "Tuyển dụng",
+  "/lookbook": "Lookbook",
+  "/phong-cach": "Phong cách",
+  "/huong-dan-chon-size": "Chọn size",
+  "/khieu-nai": "Khiếu nại",
+  "/ho-tro/mua-hang": "Hướng dẫn mua hàng",
+  "/ho-tro/doi-tra": "Chính sách đổi trả",
+  "/ho-tro/van-chuyen": "Chính sách vận chuyển",
+  "/ho-tro/thanh-toan": "Phương thức thanh toán",
+  "/ho-tro/cau-hoi": "Câu hỏi thường gặp",
+  "/chinh-sach/dieu-khoan": "Điều khoản sử dụng",
+  "/chinh-sach/bao-mat": "Chính sách bảo mật",
+  "/chinh-sach/cookie": "Chính sách cookie",
+};
+
+/** Tên trang cho đường dẫn nội bộ, tên miền cho https. */
+export function chatLinkLabel(href: string) {
+  if (href.startsWith("https://")) {
+    try {
+      return new URL(href).hostname.replace(/^www\./, "");
+    } catch {
+      return "liên kết";
+    }
+  }
+  const path = href.split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+  if (PAGE_LABELS[path]) return PAGE_LABELS[path];
+  const parts = path.split("/").filter(Boolean);
+  for (let length = parts.length - 1; length >= 1; length -= 1) {
+    const parent = `/${parts.slice(0, length).join("/")}`;
+    if (PAGE_LABELS[parent]) return PAGE_LABELS[parent];
+  }
+  return "Trang";
+}
+
+/** Câu chuyển nhân viên: bỏ đường dẫn thô. Null nếu không phải câu đó. */
+export function presentStaffHandoff(text: string) {
+  if (/chưa có liên kết Zalo/i.test(text)) {
+    return "PTT Shop chưa có liên kết Zalo. Bạn để lại lời nhắn tại trang liên hệ.";
+  }
+  if (/nhắn Zalo/i.test(text)) {
+    return "Bạn có thể nhắn Zalo hoặc để lại lời nhắn tại trang liên hệ.";
+  }
+  return null;
+}
+
 const LINK = /(https:\/\/[^\s<>"']+|(?<![:/])\/(?!\/)[A-Za-z0-9][A-Za-z0-9/_-]*)/g;
 
 /** Chỉ https:// và đường dẫn nội bộ bắt đầu bằng một dấu /. */
@@ -40,7 +98,7 @@ export function splitChatText(value: string): ChatPiece[] {
     const href = raw.replace(/[.,!?;:)]+$/g, "");
     if (!href.startsWith("https://") && !(href.startsWith("/") && !href.startsWith("//") && href.length > 1)) continue;
     if (start > last) parts.push({ kind: "text", text: value.slice(last, start) });
-    parts.push({ kind: "link", href, text: href });
+    parts.push({ kind: "link", href, text: chatLinkLabel(href) });
     last = start + href.length;
   }
   if (last < value.length) parts.push({ kind: "text", text: value.slice(last) });
@@ -48,9 +106,10 @@ export function splitChatText(value: string): ChatPiece[] {
 }
 
 export function priceChipMessage(onProduct: boolean) {
-  return onProduct ? "Giá bao nhiêu?" : "Cho mình hỏi giá";
+  return onProduct ? "Giá áo này" : "Cho mình hỏi giá";
 }
 
+export const SIZE_LEFT_MESSAGE = "Còn size nào?";
 export const SIZE_CHIP_MESSAGE = "Tư vấn size";
 export const STAFF_CHIP_MESSAGE = "Cho mình gặp nhân viên";
 

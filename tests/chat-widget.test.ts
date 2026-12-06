@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShopProfileProvider } from "@/components/cms/shop-profile-context";
 import { ChatWidget } from "@/components/chat/chat-widget";
-import { CHAT_GREETING, CHAT_STORAGE_KEY, ORDER_DRAFT, SIZE_CHIP_MESSAGE, STAFF_CHIP_MESSAGE, priceChipMessage, splitChatText, writeChatStore } from "@/lib/chat/widget-ui";
+import { CHAT_GREETING, CHAT_STORAGE_KEY, ORDER_DRAFT, SIZE_CHIP_MESSAGE, SIZE_LEFT_MESSAGE, STAFF_CHIP_MESSAGE, presentStaffHandoff, priceChipMessage, splitChatText, writeChatStore } from "@/lib/chat/widget-ui";
 import type { ShopProfile } from "@/lib/shop/profile";
 
 const nav = vi.hoisted(() => ({ pathname: "/" }));
@@ -69,8 +69,18 @@ describe("hộp thoại trợ lý", () => {
 
   it("tách link https và đường dẫn nội bộ", () => {
     const parts = splitChatText("Xem /lien-he và https://zalo.me/ptt. Bỏ http://evil.test và javascript:alert(1).");
-    const links = parts.filter((part) => part.kind === "link").map((part) => part.href);
-    expect(links).toEqual(["/lien-he", "https://zalo.me/ptt"]);
+    const links = parts.filter((part) => part.kind === "link");
+    expect(links).toEqual([
+      { kind: "link", href: "/lien-he", text: "Liên hệ" },
+      { kind: "link", href: "https://zalo.me/ptt", text: "zalo.me" },
+    ]);
+    expect(splitChatText("Xem /san-pham/ao-hoodie-essential").find((part) => part.kind === "link")).toMatchObject({ text: "Sản phẩm" });
+    const noZalo = presentStaffHandoff("PTT Shop chưa có liên kết Zalo. Bạn để lại lời nhắn tại form liên hệ /lien-he.");
+    expect(noZalo).not.toContain("/lien-he");
+    expect(noZalo).not.toMatch(/https?:/);
+    const withZalo = presentStaffHandoff("Bạn có thể nhắn Zalo tại https://zalo.me/ptt.");
+    expect(withZalo).not.toContain("https://");
+    expect(withZalo).toContain("Zalo");
   });
 
   it("hiện tin chào và chip gửi đúng câu", async () => {
@@ -84,26 +94,84 @@ describe("hộp thoại trợ lý", () => {
     expect(calls[0]?.body?.contextProductSlug).toBeUndefined();
     const links = [...document.querySelectorAll("a")].map((anchor) => ({
       href: anchor.getAttribute("href"),
+      text: anchor.textContent,
       target: anchor.getAttribute("target"),
       rel: anchor.getAttribute("rel"),
     }));
     expect(links).toEqual([
-      { href: "/lien-he", target: null, rel: null },
-      { href: "https://zalo.me/ptt", target: "_blank", rel: "noopener noreferrer" },
+      { href: "/lien-he", text: "Liên hệ", target: null, rel: null },
+      { href: "https://zalo.me/ptt", text: "zalo.me", target: "_blank", rel: "noopener noreferrer" },
     ]);
+    expect(document.body.textContent).not.toContain("https://zalo.me/ptt");
   });
 
-  it("trên PDP chip hỏi giá gửi kèm slug", async () => {
+  it("trên PDP đổi chip và gửi kèm slug", async () => {
     nav.pathname = "/san-pham/ao-hoodie-essential";
     await render();
     click(document.querySelector("[aria-label='Mở trợ lý']")!);
     await act(async () => {});
-    click([...document.querySelectorAll("button")].find((button) => button.textContent === "Hỏi giá")!);
+    const labels = [...document.querySelectorAll("button")].map((button) => button.textContent);
+    expect(labels).toContain("Giá áo này");
+    expect(labels).toContain(SIZE_LEFT_MESSAGE);
+    expect(labels).toContain("Tư vấn size");
+    expect(labels).toContain("Gặp nhân viên");
+    expect(labels).not.toContain("Hỏi giá");
+    expect(labels).not.toContain("Tra đơn");
+    click([...document.querySelectorAll("button")].find((button) => button.textContent === "Giá áo này")!);
     await act(async () => {});
-    expect(calls[0]?.body?.message).toBe("Giá bao nhiêu?");
+    expect(calls[0]?.body?.message).toBe(priceChipMessage(true));
     expect(calls[0]?.body?.contextProductSlug).toBe("ao-hoodie-essential");
     expect(SIZE_CHIP_MESSAGE).toBe("Tư vấn size");
     expect(STAFF_CHIP_MESSAGE).toBe("Cho mình gặp nhân viên");
+  });
+
+  it("khi mở thì nút tròn thành nút đóng", async () => {
+    await render();
+    click(document.querySelector("[aria-label='Mở trợ lý']")!);
+    await act(async () => {});
+    const launcher = document.querySelector("[data-testid='chat-widget'] button");
+    expect(launcher?.getAttribute("aria-label")).toBe("Đóng trợ lý");
+    expect(launcher?.className).toContain("accent-ink");
+    expect(document.querySelector("[aria-label='Mở trợ lý']")).toBeNull();
+    click(launcher!);
+    await act(async () => {});
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(document.querySelector("[aria-label='Mở trợ lý']")).toBeTruthy();
+  });
+
+  it("câu gặp nhân viên có nút, không in đường dẫn", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ sessionId: "sess-1", text: "PTT Shop chưa có liên kết Zalo. Bạn để lại lời nhắn tại form liên hệ /lien-he.", citations: [] }),
+    })));
+    await render();
+    click(document.querySelector("[aria-label='Mở trợ lý']")!);
+    await act(async () => {});
+    click([...document.querySelectorAll("button")].find((button) => button.textContent === "Gặp nhân viên")!);
+    await act(async () => {});
+    expect(document.body.textContent).not.toContain("/lien-he");
+    expect(document.body.textContent).not.toMatch(/https?:/);
+    const contact = [...document.querySelectorAll("a")].find((anchor) => anchor.textContent === "Trang liên hệ");
+    expect(contact?.getAttribute("href")).toBe("/lien-he");
+    expect([...document.querySelectorAll("a")].some((anchor) => anchor.textContent === "Nhắn Zalo")).toBe(false);
+  });
+
+  it("có zaloUrl thì câu gặp nhân viên có nút Nhắn Zalo", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ sessionId: "sess-2", text: "Bạn có thể nhắn Zalo tại https://zalo.me/ptt.", citations: [] }),
+    })));
+    await render("https://zalo.me/ptt");
+    click(document.querySelector("[aria-label='Mở trợ lý']")!);
+    await act(async () => {});
+    click([...document.querySelectorAll("button")].find((button) => button.textContent === "Gặp nhân viên")!);
+    await act(async () => {});
+    const zalo = [...document.querySelectorAll("a")].find((anchor) => anchor.textContent === "Nhắn Zalo");
+    expect(zalo?.getAttribute("href")).toBe("https://zalo.me/ptt");
+    expect(zalo?.getAttribute("target")).toBe("_blank");
+    expect(zalo?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(document.body.textContent).not.toContain("https://zalo.me/ptt");
+    expect([...document.querySelectorAll("a")].some((anchor) => anchor.textContent === "Trang liên hệ")).toBe(true);
   });
 
   it("tra đơn chỉ điền ô nhập", async () => {

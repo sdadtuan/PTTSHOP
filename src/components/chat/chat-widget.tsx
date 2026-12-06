@@ -1,6 +1,7 @@
 "use client";
 
 import { useShopProfile } from "@/components/cms/shop-profile-context";
+import { useSiteBrand } from "@/components/cms/site-brand-context";
 import { productSlugFromPath } from "@/lib/chat/path";
 import {
   CHAT_GREETING,
@@ -8,12 +9,14 @@ import {
   EMPTY_CHAT,
   ORDER_DRAFT,
   SIZE_CHIP_MESSAGE,
+  SIZE_LEFT_MESSAGE,
   STAFF_CHIP_MESSAGE,
   chatStoreServerSnapshot,
   chatStoreSnapshot,
   chatStoreSubscribe,
   formatChatTime,
   parseChatStored,
+  presentStaffHandoff,
   priceChipMessage,
   splitChatText,
   writeChatStore,
@@ -27,6 +30,21 @@ import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, u
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+function ShopMark({ className }: { className: string }) {
+  const logo = useSiteBrand().logoUrl?.trim() || "";
+  const safe = logo.startsWith("/") || logo.startsWith("https://");
+  if (safe) {
+    // Logo cửa hàng đã có trên header, không tải ảnh mới.
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={logo} alt="" className={cn("rounded-full object-cover", className)} />;
+  }
+  return (
+    <span className={cn("flex items-center justify-center rounded-full bg-[var(--accent-ink)] font-semibold text-white", className)} aria-hidden>
+      P
+    </span>
+  );
 }
 
 function ChatText({ text }: { text: string }) {
@@ -199,9 +217,7 @@ export function ChatWidget() {
           className="fixed inset-0 z-[60] flex h-[100dvh] flex-col bg-white sm:inset-auto sm:bottom-[calc(var(--ptt-cookie-offset,0px)+5.5rem)] sm:left-3 sm:h-[min(520px,calc(100dvh-8rem))] sm:w-[360px] sm:overflow-hidden sm:rounded-2xl sm:border sm:border-neutral-200 sm:shadow-xl"
         >
           <header className="flex items-center gap-2 border-b border-neutral-200 px-3 py-2">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-ink)] text-sm font-semibold text-white" aria-hidden>
-              P
-            </span>
+            <ShopMark className="h-9 w-9 shrink-0 text-sm" />
             <div className="min-w-0 flex-1">
               <p id={titleId} className="truncate text-sm font-semibold text-neutral-950">PTT Shop</p>
               <p className="truncate text-xs text-neutral-600">Trợ lý trả lời theo dữ liệu cửa hàng</p>
@@ -231,15 +247,24 @@ export function ChatWidget() {
             </Bubble>
             {stored.turns.length === 0 ? (
               <div className="flex flex-wrap gap-2">
-                <Chip label="Hỏi giá" onClick={() => void send(priceChipMessage(Boolean(productSlug)), true)} />
+                {productSlug ? (
+                  <>
+                    <Chip label="Giá áo này" onClick={() => void send(priceChipMessage(true), true)} />
+                    <Chip label="Còn size nào?" onClick={() => void send(SIZE_LEFT_MESSAGE, true)} />
+                  </>
+                ) : (
+                  <Chip label="Hỏi giá" onClick={() => void send(priceChipMessage(false), true)} />
+                )}
                 <Chip label="Tư vấn size" onClick={() => void send(SIZE_CHIP_MESSAGE, true)} />
-                <Chip
-                  label="Tra đơn"
-                  onClick={() => {
-                    setDraft(ORDER_DRAFT);
-                    inputRef.current?.focus();
-                  }}
-                />
+                {productSlug ? null : (
+                  <Chip
+                    label="Tra đơn"
+                    onClick={() => {
+                      setDraft(ORDER_DRAFT);
+                      inputRef.current?.focus();
+                    }}
+                  />
+                )}
                 <Chip label="Gặp nhân viên" onClick={() => void send(STAFF_CHIP_MESSAGE, true)} />
               </div>
             ) : null}
@@ -253,7 +278,7 @@ export function ChatWidget() {
                     </button>
                   </div>
                 ) : (
-                  <p><ChatText text={turn.text} /></p>
+                  <AssistantText text={turn.text} zaloHref={zaloHref} />
                 )}
               </Bubble>
             ))}
@@ -307,12 +332,22 @@ export function ChatWidget() {
           <button
             ref={launcherRef}
             type="button"
-            aria-label="Mở trợ lý"
-            onClick={openPanel}
-            className="relative flex h-11 w-11 items-center justify-center rounded-full bg-neutral-900 text-white"
+            aria-label={open ? "Đóng trợ lý" : "Mở trợ lý"}
+            onClick={() => {
+              if (!open) {
+                openPanel();
+                return;
+              }
+              setMenu(false);
+              setOpen(false);
+            }}
+            className={cn(
+              "relative flex h-11 w-11 items-center justify-center rounded-full text-white",
+              open ? "z-[70] bg-[var(--accent-ink)]" : "bg-neutral-900",
+            )}
           >
-            {!stored.opened ? <span className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-[var(--accent)]" aria-hidden /> : null}
-            <MessageCircle className="h-5 w-5" />
+            {!stored.opened && !open ? <span className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-[var(--accent)]" aria-hidden /> : null}
+            {open ? <X className="h-5 w-5" /> : <MessageCircle className="h-5 w-5" />}
           </button>
         </div>
       </div>
@@ -328,15 +363,31 @@ function Chip({ label, onClick }: { label: string; onClick: () => void }) {
   );
 }
 
+function AssistantText({ text, zaloHref }: { text: string; zaloHref: string }) {
+  const handoff = presentStaffHandoff(text);
+  if (!handoff) return <p><ChatText text={text} /></p>;
+  return (
+    <div>
+      <p>{handoff}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {zaloHref ? (
+          <a href={zaloHref} target="_blank" rel="noopener noreferrer" className="rounded-full bg-[var(--accent-ink)] px-3 py-1 text-xs font-semibold text-white">
+            Nhắn Zalo
+          </a>
+        ) : null}
+        <a href="/lien-he" className="rounded-full border border-neutral-300 bg-white px-3 py-1 text-xs font-semibold text-neutral-900">
+          Trang liên hệ
+        </a>
+      </div>
+    </div>
+  );
+}
+
 function Bubble({ role, at, children }: { role: ChatTurn["role"]; at: string | null; children: ReactNode }) {
   const mine = role === "user";
   return (
     <div className={cn("flex items-end gap-2", mine && "flex-row-reverse")}>
-      {mine ? null : (
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-[10px] font-semibold text-neutral-800" aria-hidden>
-          P
-        </span>
-      )}
+      {mine ? null : <ShopMark className="h-6 w-6 shrink-0 text-[10px]" />}
       <div className="max-w-[80%]">
         <div
           className={cn(
