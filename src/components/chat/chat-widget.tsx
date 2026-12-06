@@ -35,15 +35,18 @@ function nowIso() {
 function ShopMark({ className }: { className: string }) {
   const logo = useSiteBrand().logoUrl?.trim() || "";
   const safe = logo.startsWith("/") || logo.startsWith("https://");
-  if (safe) {
-    // Logo cửa hàng đã có trên header, không tải ảnh mới.
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={logo} alt="" className={cn("rounded-full object-cover", className)} />;
+  const [failed, setFailed] = useState(false);
+  if (!safe || failed) {
+    return (
+      <span className={cn("flex items-center justify-center rounded-full bg-[var(--accent-ink)] font-semibold text-white", className)} aria-hidden>
+        P
+      </span>
+    );
   }
   return (
-    <span className={cn("flex items-center justify-center rounded-full bg-[var(--accent-ink)] font-semibold text-white", className)} aria-hidden>
-      P
-    </span>
+    // Logo cửa hàng đã có trên header, không tải ảnh mới.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={logo} alt="" onError={() => setFailed(true)} className={cn("rounded-full bg-white object-contain", className)} />
   );
 }
 
