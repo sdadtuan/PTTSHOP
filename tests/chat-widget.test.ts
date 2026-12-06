@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShopProfileProvider } from "@/components/cms/shop-profile-context";
 import { ChatWidget } from "@/components/chat/chat-widget";
-import { CHAT_GREETING, CHAT_STORAGE_KEY, ORDER_DRAFT, SIZE_CHIP_MESSAGE, SIZE_LEFT_MESSAGE, STAFF_CHIP_MESSAGE, presentStaffHandoff, priceChipMessage, splitChatText, writeChatStore } from "@/lib/chat/widget-ui";
+import { CHAT_GREETING, CHAT_STORAGE_KEY, ORDER_DRAFT, SIZE_CHIP_MESSAGE, SIZE_LEFT_MESSAGE, STAFF_CHIP_MESSAGE, handoffLine, priceChipMessage, splitChatText, writeChatStore } from "@/lib/chat/widget-ui";
 import type { ShopProfile } from "@/lib/shop/profile";
 
 const nav = vi.hoisted(() => ({ pathname: "/" }));
@@ -75,10 +75,10 @@ describe("hộp thoại trợ lý", () => {
       { kind: "link", href: "https://zalo.me/ptt", text: "zalo.me" },
     ]);
     expect(splitChatText("Xem /san-pham/ao-hoodie-essential").find((part) => part.kind === "link")).toMatchObject({ text: "Sản phẩm" });
-    const noZalo = presentStaffHandoff("PTT Shop chưa có liên kết Zalo. Bạn để lại lời nhắn tại form liên hệ /lien-he.");
+    const noZalo = handoffLine(false);
     expect(noZalo).not.toContain("/lien-he");
     expect(noZalo).not.toMatch(/https?:/);
-    const withZalo = presentStaffHandoff("Bạn có thể nhắn Zalo tại https://zalo.me/ptt.");
+    const withZalo = handoffLine(true);
     expect(withZalo).not.toContain("https://");
     expect(withZalo).toContain("Zalo");
   });
@@ -142,7 +142,7 @@ describe("hộp thoại trợ lý", () => {
   it("câu gặp nhân viên có nút, không in đường dẫn", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
-      json: async () => ({ sessionId: "sess-1", text: "PTT Shop chưa có liên kết Zalo. Bạn để lại lời nhắn tại form liên hệ /lien-he.", citations: [] }),
+      json: async () => ({ sessionId: "sess-1", text: "PTT Shop chưa có liên kết Zalo. Bạn để lại lời nhắn tại form liên hệ /lien-he.", intent: "handoff", citations: [] }),
     })));
     await render();
     click(document.querySelector("[aria-label='Mở trợ lý']")!);
@@ -159,7 +159,7 @@ describe("hộp thoại trợ lý", () => {
   it("có zaloUrl thì câu gặp nhân viên có nút Nhắn Zalo", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
-      json: async () => ({ sessionId: "sess-2", text: "Bạn có thể nhắn Zalo tại https://zalo.me/ptt.", citations: [] }),
+      json: async () => ({ sessionId: "sess-2", text: "Bạn có thể nhắn Zalo tại https://zalo.me/ptt.", intent: "handoff", citations: [] }),
     })));
     await render("https://zalo.me/ptt");
     click(document.querySelector("[aria-label='Mở trợ lý']")!);
@@ -172,6 +172,40 @@ describe("hộp thoại trợ lý", () => {
     expect(zalo?.getAttribute("rel")).toBe("noopener noreferrer");
     expect(document.body.textContent).not.toContain("https://zalo.me/ptt");
     expect([...document.querySelectorAll("a")].some((anchor) => anchor.textContent === "Trang liên hệ")).toBe(true);
+  });
+
+  it("câu thiếu bảng size hiện nguyên văn, nút Zalo không thay câu", async () => {
+    const sentence = "Chưa có bảng size, bạn nhắn Zalo để được tư vấn, mình không đoán số đo.";
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ sessionId: "sess-size", text: sentence, intent: "size_no_chart", citations: [] }),
+    })));
+    await render("https://zalo.me/ptt");
+    click(document.querySelector("[aria-label='Mở trợ lý']")!);
+    await act(async () => {});
+    click([...document.querySelectorAll("button")].find((button) => button.textContent === "Tư vấn size")!);
+    await act(async () => {});
+    expect(document.body.textContent).toContain(sentence);
+    expect(document.body.textContent).not.toContain(handoffLine(true));
+    const zalo = [...document.querySelectorAll("a")].find((anchor) => anchor.textContent === "Nhắn Zalo");
+    expect(zalo?.getAttribute("href")).toBe("https://zalo.me/ptt");
+    expect([...document.querySelectorAll("a")].some((anchor) => anchor.textContent === "Trang liên hệ")).toBe(false);
+  });
+
+  it("câu giá có chữ nhắn Zalo không bị đổi khi intent là answer", async () => {
+    const sentence = "Áo Hoodie Essential Form Rộng có giá 599.000đ. Bạn nhắn Zalo nếu cần hỏi thêm.";
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ sessionId: "sess-price", text: sentence, intent: "answer", citations: [] }),
+    })));
+    await render("https://zalo.me/ptt");
+    click(document.querySelector("[aria-label='Mở trợ lý']")!);
+    await act(async () => {});
+    click([...document.querySelectorAll("button")].find((button) => button.textContent === "Hỏi giá")!);
+    await act(async () => {});
+    expect(document.body.textContent).toContain(sentence);
+    expect(document.body.textContent).not.toContain(handoffLine(true));
+    expect([...document.querySelectorAll("a")].some((anchor) => anchor.textContent === "Nhắn Zalo")).toBe(false);
   });
 
   it("tra đơn chỉ điền ô nhập", async () => {

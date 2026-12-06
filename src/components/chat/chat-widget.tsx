@@ -15,9 +15,10 @@ import {
   chatStoreSnapshot,
   chatStoreSubscribe,
   formatChatTime,
+  handoffLine,
   parseChatStored,
-  presentStaffHandoff,
   priceChipMessage,
+  readChatIntent,
   splitChatText,
   writeChatStore,
   type ChatStored,
@@ -161,7 +162,7 @@ export function ChatWidget() {
         ...latest,
         retry: null,
         sessionId: data.sessionId || latest.sessionId,
-        turns: [...latest.turns.filter((turn) => turn.role !== "error"), { role: "assistant", text: data.text || "", at: nowIso() }],
+        turns: [...latest.turns.filter((turn) => turn.role !== "error"), { role: "assistant", text: data.text || "", intent: readChatIntent(data.intent), at: nowIso() }],
       });
     } catch {
       const latest = parseChatStored(chatStoreSnapshot());
@@ -280,8 +281,10 @@ export function ChatWidget() {
                       Thử lại
                     </button>
                   </div>
+                ) : turn.role === "assistant" ? (
+                  <AssistantText text={turn.text} intent={turn.intent} zaloHref={zaloHref} />
                 ) : (
-                  <AssistantText text={turn.text} zaloHref={zaloHref} />
+                  <p><ChatText text={turn.text} /></p>
                 )}
               </Bubble>
             ))}
@@ -366,22 +369,34 @@ function Chip({ label, onClick }: { label: string; onClick: () => void }) {
   );
 }
 
-function AssistantText({ text, zaloHref }: { text: string; zaloHref: string }) {
-  const handoff = presentStaffHandoff(text);
-  if (!handoff) return <p><ChatText text={text} /></p>;
+function AssistantText({ text, intent, zaloHref }: { text: string; intent?: string; zaloHref: string }) {
+  if (intent === "handoff") {
+    return (
+      <div>
+        <p>{handoffLine(Boolean(zaloHref))}</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {zaloHref ? (
+            <a href={zaloHref} target="_blank" rel="noopener noreferrer" className="rounded-full bg-[var(--accent-ink)] px-3 py-1 text-xs font-semibold text-white">
+              Nhắn Zalo
+            </a>
+          ) : null}
+          <a href="/lien-he" className="rounded-full border border-neutral-300 bg-white px-3 py-1 text-xs font-semibold text-neutral-900">
+            Trang liên hệ
+          </a>
+        </div>
+      </div>
+    );
+  }
   return (
     <div>
-      <p>{handoff}</p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {zaloHref ? (
+      <p><ChatText text={text} /></p>
+      {intent === "size_no_chart" && zaloHref ? (
+        <div className="mt-2">
           <a href={zaloHref} target="_blank" rel="noopener noreferrer" className="rounded-full bg-[var(--accent-ink)] px-3 py-1 text-xs font-semibold text-white">
             Nhắn Zalo
           </a>
-        ) : null}
-        <a href="/lien-he" className="rounded-full border border-neutral-300 bg-white px-3 py-1 text-xs font-semibold text-neutral-900">
-          Trang liên hệ
-        </a>
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
