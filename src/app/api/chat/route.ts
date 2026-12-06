@@ -107,7 +107,7 @@ export async function POST(req: Request) {
     if (composed.source === "day_cap") return jsonError(DAY_TOKEN_CAP_TEXT, 429);
     if (composed.source === "session_cap") return jsonError(SESSION_TOKEN_CAP_TEXT, 429);
     if (composed.source === "busy") {
-      return jsonOk({ text: composed.text, citations: composed.citations, busy: true });
+      return jsonOk({ text: composed.text, citations: composed.citations, intent: composed.intent, busy: true });
     }
     if (composed.source === "llm" || composed.reasoningTokens > 0 || composed.costNanoUsd > 0) {
       console.info(`[chat] source=${composed.source} tokens=${composed.tokens} reasoning_tokens=${composed.reasoningTokens} cost_nano_usd=${composed.costNanoUsd}`);
@@ -127,7 +127,7 @@ export async function POST(req: Request) {
       create: { day, tokens, costNanoUsd: composed.costNanoUsd },
       update: { tokens: { increment: tokens }, costNanoUsd: { increment: composed.costNanoUsd } },
     });
-    return jsonOk({ sessionId: saved.id, text: composed.text, citations: composed.citations });
+    return jsonOk({ sessionId: saved.id, text: composed.text, citations: composed.citations, intent: composed.intent });
   } catch (err) {
     return handleApiError(err);
   }

@@ -143,6 +143,8 @@ describe("chatbot có căn cứ", () => {
   it("chưa có bảng size thì không đoán", async () => {
     const { grounded, llm } = await both("Cao 170 nặng 65 mặc Áo thun nam basic size nào?", catalog());
     expect(grounded.tool).toBe("suggest_size");
+    expect(grounded.intent).toBe("size_no_chart");
+    expect(llm.intent).toBe("size_no_chart");
     expect(grounded.text).toContain("không đoán");
     expect(grounded.text).not.toMatch(/\b(S|M|L|XL)\b/);
     expectSame(grounded, llm);
@@ -152,6 +154,7 @@ describe("chatbot có căn cứ", () => {
     const oversize = { ...shirt, id: "ov", name: "Áo Thun Oversize", slug: "ao-thun-oversize", price: 259000, stock: 400 };
     const { grounded, llm } = await both("Giá Áo Thun Oversize bao nhiêu?", catalog({ products: [oversize] }));
     expect(grounded.tool).toBe("get_product");
+    expect(grounded.intent).toBe("answer");
     expect(grounded.text).toContain("259.000đ");
     expect(grounded.citations[0]?.detail).toContain("price=259000");
     expectSame(grounded, llm);
@@ -208,6 +211,8 @@ describe("chatbot có căn cứ", () => {
 
   it("chưa có Zalo thì đưa form liên hệ", async () => {
     const { grounded, llm } = await both("Cho mình gặp nhân viên", catalog());
+    expect(grounded.intent).toBe("handoff");
+    expect(llm.intent).toBe("handoff");
     expect(grounded.text).toContain("/lien-he");
     expect(grounded.text).not.toContain("http");
     expectSame(grounded, llm);
