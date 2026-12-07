@@ -1,4 +1,4 @@
-import { OCCASIONS, STYLES } from "@/lib/catalog/advisory";
+import { FITS, OCCASIONS, STYLES } from "@/lib/catalog/advisory";
 
 export type ConsultProduct = {
   name: string;
@@ -7,7 +7,7 @@ export type ConsultProduct = {
   forSale: boolean;
   imageUrl?: string | null;
   variants?: { color: string; size: string; price: number; stock: number; purchasable?: boolean }[];
-  advisoryDetail?: { status: string; occasions: string[]; styles: string[]; materials: string[] } | null;
+  advisoryDetail?: { status: string; occasions: string[]; styles: string[]; materials: string[]; fit?: string | null } | null;
 };
 
 export type ConsultProfile = {
@@ -139,29 +139,31 @@ function variantOk(product: ConsultProduct, profile: ConsultProfile, ignoreBudge
     if (profile.budgetMin != null && price < profile.budgetMin) return null;
     if (profile.budgetMax != null && price > profile.budgetMax) return null;
   }
-  const detail = product.advisoryDetail;
-  if (profile.occasion && !detail?.occasions.includes(profile.occasion)) return null;
-  if (profile.style && !detail?.styles.includes(profile.style)) return null;
   return { variants: sized, price };
 }
 
-function reasonOf(product: ConsultProduct, profile: ConsultProfile) {
+function optionLabel(list: readonly { value: string; label: string }[], value: string | null | undefined) {
+  return list.find((item) => item.value === value)?.label || "";
+}
+
+function reasonOf(product: ConsultProduct, profile: ConsultProfile, extra: boolean) {
   const detail = product.advisoryDetail;
-  if (!detail) return "Đang bán và còn hàng.";
-  const parts: string[] = [];
-  const occasion = OCCASIONS.find((item) => item.value === profile.occasion && detail.occasions.includes(item.value));
-  const style = STYLES.find((item) => item.value === profile.style && detail.styles.includes(item.value));
-  if (occasion) parts.push(occasion.label);
-  if (style) parts.push(style.label);
-  if (detail.materials[0]) parts.push(detail.materials[0]);
-  if (parts.length === 0) {
-    const anyOccasion = OCCASIONS.find((item) => detail.occasions.includes(item.value));
-    const anyStyle = STYLES.find((item) => detail.styles.includes(item.value));
-    if (anyOccasion) parts.push(anyOccasion.label);
-    if (anyStyle) parts.push(anyStyle.label);
-    if (detail.materials[0]) parts.push(detail.materials[0]);
+  if (!detail) return extra ? "Gợi ý thêm. Đang bán và còn hàng." : "Đang bán và còn hàng.";
+  const matched: string[] = [];
+  if (profile.occasion && detail.occasions.includes(profile.occasion)) {
+    const label = optionLabel(OCCASIONS, profile.occasion);
+    if (label) matched.push(label);
   }
-  return parts.length ? parts.join(", ") : "Đang bán và còn hàng.";
+  if (profile.style && detail.styles.includes(profile.style)) {
+    const label = optionLabel(STYLES, profile.style);
+    if (label) matched.push(label);
+  }
+  const fit = optionLabel(FITS, detail.fit);
+  if (fit && matched.length > 0) matched.push(`form ${fit}`);
+  const lead = matched.length ? `Khớp ${matched.join(", ")}.` : "Đang bán và còn hàng.";
+  const material = detail.materials[0] ? `Chất liệu ${detail.materials[0]}.` : "";
+  const body = [lead, material].filter(Boolean).join(" ");
+  return extra ? `Gợi ý thêm. ${body}` : body;
 }
 
 function rank(catalog: ConsultProduct[], profile: ConsultProfile, cheaperThan?: number) {
@@ -170,22 +172,33 @@ function rank(catalog: ConsultProduct[], profile: ConsultProfile, cheaperThan?: 
     const matched = variantOk(product, profile, cheaperThan != null);
     if (!matched) return [];
     if (cheaperThan != null && matched.price >= cheaperThan) return [];
+    const detail = product.advisoryDetail;
     let score = 0;
-    if (profile.occasion) score += 4;
-    if (profile.style) score += 3;
+    let full = true;
+    if (profile.occasion) {
+      if (detail?.occasions.includes(profile.occasion)) score += 4;
+      else full = false;
+    }
+    if (profile.style) {
+      if (detail?.styles.includes(profile.style)) score += 3;
+      else full = false;
+    }
     if (profile.color && profile.color !== "any") score += 2;
     if (profile.size) score += 2;
-    return [{ product, ...matched, score }];
+    return [{ product, ...matched, score, full }];
   });
-  rows.sort((a, b) => b.score - a.score || a.price - b.price);
-  return rows.slice(0, 3).map((row) => ({
+  const byRank = (a: { score: number; price: number }, b: { score: number; price: number }) => b.score - a.score || a.price - b.price;
+  const full = rows.filter((row) => row.full).sort(byRank);
+  const partial = rows.filter((row) => !row.full).sort(byRank);
+  const picked = full.length >= 3 ? full.slice(0, 3) : [...full, ...partial.slice(0, 3 - full.length)];
+  return picked.map((row) => ({
     slug: row.product.slug,
     name: row.product.name,
     price: row.price,
     imageUrl: row.product.imageUrl || null,
     sizes: [...new Set(row.variants.map((item) => item.size.toUpperCase()))],
     href: `/san-pham/${row.product.slug}`,
-    reason: reasonOf(row.product, profile),
+    reason: reasonOf(row.product, profile, !row.full),
   }));
 }
 
@@ -259,8 +272,12 @@ export function consultReply(input: {
       citations: [],
     };
   }
+  const exact = cards.filter((card) => !card.reason.startsWith("Gợi ý thêm")).length;
+  const text = exact === 0
+    ? "Mình chưa thấy mẫu khớp nhu cầu này. Đây là gợi ý thêm còn hàng. Bạn có thể nới tiêu chí hoặc gặp nhân viên."
+    : exact === 1 ? "Mình thấy 1 mẫu đang bán khớp nhu cầu." : `Mình thấy ${exact} mẫu đang bán khớp nhu cầu.`;
   return {
-    text: cards.length === 1 ? "Mình thấy 1 mẫu đang bán khớp nhu cầu." : `Mình thấy ${cards.length} mẫu đang bán khớp nhu cầu.`,
+    text,
     intent: "consult_recommend",
     chips: ["Đắt quá", "Gặp nhân viên"],
     cards,

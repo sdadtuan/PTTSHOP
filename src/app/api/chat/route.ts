@@ -102,6 +102,7 @@ export async function POST(req: Request) {
         occasions: product.attributes.occasions,
         styles: product.attributes.styles,
         materials: product.attributes.materials,
+        fit: product.attributes.fit,
       } : null,
     }));
     const orderNumber = body.message.match(/PTT[A-Z0-9]+/i)?.[0];

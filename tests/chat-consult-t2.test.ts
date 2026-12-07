@@ -34,6 +34,7 @@ function product(input: {
   occasions?: string[];
   styles?: string[];
   materials?: string[];
+  fit?: string | null;
 }): ChatProduct {
   const stock = input.stock ?? 4;
   const detail: ConsultProduct["advisoryDetail"] = input.status ? {
@@ -41,6 +42,7 @@ function product(input: {
     occasions: input.occasions || [],
     styles: input.styles || [],
     materials: input.materials || [],
+    fit: input.fit,
   } : null;
   return {
     id: input.slug,
@@ -71,6 +73,7 @@ const play = product({
   occasions: ["play"],
   styles: ["basic"],
   materials: ["Cotton"],
+  fit: "regular",
 });
 const pricey = product({
   name: "Áo sơ mi lịch sự",
@@ -139,15 +142,69 @@ describe("tư vấn T2", () => {
       catalog: catalog(products),
     });
     expect(reply.intent).toBe("consult_recommend");
-    expect(reply.cards?.map((card) => card.slug)).toEqual(["ao-thun-di-choi"]);
+    expect(reply.cards?.map((card) => card.slug)).toEqual(["ao-thun-di-choi", "ao-di-lam"]);
     expect(reply.cards?.[0]).toMatchObject({
       name: "Áo thun đi chơi",
       price: 250_000,
       href: "/san-pham/ao-thun-di-choi",
       sizes: ["M"],
-      reason: "đi chơi, basic, Cotton",
+      reason: "Khớp đi chơi, basic, form vừa. Chất liệu Cotton.",
     });
+    expect(reply.cards?.[1]?.reason.startsWith("Gợi ý thêm.")).toBe(true);
+    expect(reply.cards?.[1]?.reason).toContain("Khớp basic");
+    expect(reply.cards?.[1]?.reason).not.toContain("đi làm");
+    expect(reply.cards?.[1]?.reason).toContain("Chất liệu Kaki.");
     expect(reply.text).not.toMatch(/mã giảm|SALE|giảm còn/i);
+  });
+
+  it("đủ mẫu đúng dịp thì không lấy mẫu sai dịp dù rẻ hơn", () => {
+    const products = [
+      play,
+      product({ name: "Áo thun thứ hai", slug: "ao-thun-2", price: 260_000, status: "approved", occasions: ["play"], styles: ["basic"], materials: ["Cotton"], fit: "regular" }),
+      product({ name: "Áo thun thứ ba", slug: "ao-thun-3", price: 270_000, status: "approved", occasions: ["play"], styles: ["basic"], materials: ["Cotton"], fit: "loose" }),
+      product({ name: "Áo đi làm rẻ", slug: "ao-di-lam-re", price: 100_000, status: "approved", occasions: ["work"], styles: ["formal"], materials: ["Kaki"], fit: "regular" }),
+    ];
+    const reply = answerChat({
+      message: "Xem luôn",
+      consultEnabled: true,
+      consultProfile: { occasion: "play", style: "basic" },
+      catalog: catalog(products),
+    });
+    expect(reply.cards?.map((card) => card.slug)).toEqual(["ao-thun-di-choi", "ao-thun-2", "ao-thun-3"]);
+    expect(reply.cards?.every((card) => !card.reason.startsWith("Gợi ý thêm"))).toBe(true);
+    expect(reply.text).toContain("3 mẫu");
+  });
+
+  it("chưa đủ mẫu đúng thì lấp bằng mẫu ít khớp và ghi gợi ý thêm", () => {
+    const reply = answerChat({
+      message: "Xem luôn",
+      consultEnabled: true,
+      consultProfile: { occasion: "play" },
+      catalog: catalog([
+        play,
+        product({ name: "Áo đi làm", slug: "ao-di-lam", price: 220_000, status: "approved", occasions: ["work"], styles: ["formal"], materials: ["Kaki"], fit: "regular" }),
+      ]),
+    });
+    expect(reply.cards?.map((card) => card.slug)).toEqual(["ao-thun-di-choi", "ao-di-lam"]);
+    expect(reply.cards?.[0]?.reason).toBe("Khớp đi chơi, form vừa. Chất liệu Cotton.");
+    expect(reply.cards?.[1]?.reason).toBe("Gợi ý thêm. Đang bán và còn hàng. Chất liệu Kaki.");
+    expect(reply.text).toContain("1 mẫu");
+  });
+
+  it("chưa nói dịp thì không bịa dịp trên thẻ", () => {
+    const reply = answerChat({
+      message: "Xem luôn",
+      consultEnabled: true,
+      consultProfile: { asks: 1 },
+      catalog: catalog([
+        play,
+        product({ name: "Áo polo", slug: "ao-polo", price: 349_000, status: "approved", occasions: ["work"], styles: ["formal"], materials: ["Pique cotton"], fit: "regular" }),
+        product({ name: "Áo hoodie", slug: "ao-hoodie", price: 599_000, status: "approved", occasions: ["play"], styles: ["relaxed"], materials: ["Nỉ cotton"], fit: "regular" }),
+      ]),
+    });
+    expect(reply.cards?.map((card) => card.slug)).toEqual(["ao-thun-di-choi", "ao-polo", "ao-hoodie"]);
+    expect(reply.cards?.[1]?.reason).toBe("Đang bán và còn hàng. Chất liệu Pique cotton.");
+    expect(reply.cards?.some((card) => /đi làm|đi chơi|Khớp/.test(card.reason))).toBe(false);
   });
 
   it("không có mẫu khớp thì nói thật", () => {
