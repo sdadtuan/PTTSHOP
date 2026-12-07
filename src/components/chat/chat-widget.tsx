@@ -15,12 +15,15 @@ import {
   chatStoreSnapshot,
   chatStoreSubscribe,
   formatChatTime,
+  CHAT_OPEN_EVENT,
+  notifyChatPanel,
   handoffLine,
   parseChatStored,
   priceChipMessage,
   readChatIntent,
   splitChatText,
   writeChatStore,
+  type ChatOpenDetail,
   type ChatStored,
   type ChatTurn,
 } from "@/lib/chat/widget-ui";
@@ -110,6 +113,31 @@ export function ChatWidget() {
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [stored.turns.length, busy, open]);
+
+  useEffect(() => {
+    notifyChatPanel(open);
+    return () => notifyChatPanel(false);
+  }, [open]);
+
+  const openRef = useRef(open);
+  const sendRef = useRef(send);
+  const openPanelRef = useRef(openPanel);
+
+  useEffect(() => {
+    openRef.current = open;
+    sendRef.current = send;
+    openPanelRef.current = openPanel;
+  });
+
+  useEffect(() => {
+    function onOpen(event: Event) {
+      const detail = (event as CustomEvent<ChatOpenDetail>).detail;
+      if (!openRef.current) openPanelRef.current();
+      if (detail?.send === true && typeof detail.message === "string") void sendRef.current(detail.message, true);
+    }
+    window.addEventListener(CHAT_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(CHAT_OPEN_EVENT, onOpen);
+  }, []);
 
   if (pathname.startsWith("/admin")) return null;
 

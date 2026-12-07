@@ -180,6 +180,35 @@ export function chatStoreServerSnapshot() {
   return "";
 }
 
+export const STYLIST_BUTTON_LABEL = "Phối đồ cho bạn";
+
+export const CHAT_OPEN_EVENT = "ptt-chat-open";
+
+export const CHAT_PANEL_EVENT = "ptt-chat-panel";
+
+export type ChatOpenDetail = { message?: string; send?: boolean };
+
+/** Mở panel chat. Không đọc hay ghi trường `opened` trong sessionStorage. */
+export function requestOpenChat(detail?: ChatOpenDetail) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<ChatOpenDetail>(CHAT_OPEN_EVENT, { detail }));
+}
+
+export function notifyChatPanel(open: boolean) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(CHAT_PANEL_EVENT, { detail: { open } }));
+}
+
+/** Nút chỉ hiện khi trợ lý đang hiện và cờ admin bật. */
+export function showStylistButton(input: { chatVisible: boolean; stylistButtonEnabled: boolean }) {
+  return input.chatVisible === true && input.stylistButtonEnabled === true;
+}
+
+/** Thiếu field hoặc khác true thì coi như tắt. */
+export function stylistButtonFromBody(value: unknown) {
+  return value === true;
+}
+
 export function writeChatStore(value: ChatStored | null) {
   try {
     if (!value) sessionStorage.removeItem(CHAT_STORAGE_KEY);

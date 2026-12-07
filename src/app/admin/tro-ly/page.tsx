@@ -10,6 +10,7 @@ export default function ChatAdminPage() {
   const [sessionTokenBudget, setSessionTokenBudget] = useState("");
   const [dailyTokenBudget, setDailyTokenBudget] = useState("");
   const [dailyCostCapUsdCents, setDailyCostCapUsdCents] = useState("");
+  const [stylistButtonEnabled, setStylistButtonEnabled] = useState(false);
   const [keys, setKeys] = useState({ openai: false, gemini: false, anthropic: false });
 
   async function load() {
@@ -24,6 +25,7 @@ export default function ChatAdminPage() {
     setSessionTokenBudget(data.sessionTokenBudget == null ? "" : String(data.sessionTokenBudget));
     setDailyTokenBudget(data.dailyTokenBudget == null ? "" : String(data.dailyTokenBudget));
     setDailyCostCapUsdCents(data.dailyCostCapUsdCents == null ? "" : String(data.dailyCostCapUsdCents));
+    setStylistButtonEnabled(data.stylistButtonEnabled === true);
     setKeys(data.keys || { openai: false, gemini: false, anthropic: false });
   }
 
@@ -38,6 +40,7 @@ export default function ChatAdminPage() {
         sessionTokenBudget: sessionTokenBudget.trim() ? Number(sessionTokenBudget) : null,
         dailyTokenBudget: dailyTokenBudget.trim() ? Number(dailyTokenBudget) : null,
         dailyCostCapUsdCents: dailyCostCapUsdCents.trim() ? Number(dailyCostCapUsdCents) : null,
+        stylistButtonEnabled,
       }),
     });
     if (!res.ok) {
@@ -88,6 +91,11 @@ export default function ChatAdminPage() {
           Trần chi phí mỗi ngày (cent USD)
           <input value={dailyCostCapUsdCents} onChange={(event) => setDailyCostCapUsdCents(event.target.value)} placeholder="Trống = chỉ dùng trần token" className="mt-1 block rounded border border-neutral-200 px-2 py-1" />
         </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={stylistButtonEnabled} onChange={(event) => setStylistButtonEnabled(event.target.checked)} />
+          Hiện nút &quot;Phối đồ cho bạn&quot; trên trang chủ
+        </label>
+        <p className="text-xs text-neutral-500">Nút chỉ hiện khi trợ lý đang hiện (đã bật và có key, hoặc mock).</p>
         <AdminButton type="submit">Lưu</AdminButton>
       </AdminCard>
     </form>

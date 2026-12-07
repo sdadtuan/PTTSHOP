@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShopProfileProvider } from "@/components/cms/shop-profile-context";
 import { ChatWidget } from "@/components/chat/chat-widget";
-import { CHAT_GREETING, CHAT_STORAGE_KEY, ORDER_DRAFT, SIZE_CHIP_MESSAGE, SIZE_LEFT_MESSAGE, STAFF_CHIP_MESSAGE, handoffLine, priceChipMessage, splitChatText, writeChatStore } from "@/lib/chat/widget-ui";
+import { CHAT_GREETING, CHAT_STORAGE_KEY, ORDER_DRAFT, SIZE_CHIP_MESSAGE, SIZE_LEFT_MESSAGE, STAFF_CHIP_MESSAGE, handoffLine, priceChipMessage, requestOpenChat, splitChatText, writeChatStore } from "@/lib/chat/widget-ui";
 import type { ShopProfile } from "@/lib/shop/profile";
 
 const nav = vi.hoisted(() => ({ pathname: "/" }));
@@ -263,6 +263,26 @@ describe("hộp thoại trợ lý", () => {
     expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).toBeNull();
     expect(document.querySelector("[data-testid='chat-greeting']")?.textContent).toBe(CHAT_GREETING);
     expect(calls.some((call) => call.method === "DELETE" && call.body?.sessionId === "sess-1")).toBe(true);
+  });
+
+  it("sự kiện mở panel và gửi câu, không xóa lượt cũ", async () => {
+    writeChatStore({
+      sessionId: "sess-1",
+      turns: [{ role: "user", text: "Giá áo", at: "2026-12-07T00:00:00.000Z" }],
+      opened: false,
+      retry: null,
+      startedAt: "2026-12-07T00:00:00.000Z",
+    });
+    await render();
+    await act(async () => {
+      requestOpenChat({ message: "Phối đồ cho bạn", send: true });
+    });
+    expect(document.querySelector("[role='dialog']")).not.toBeNull();
+    expect(document.body.textContent).toContain("Giá áo");
+    expect(calls.at(-1)?.body?.message).toBe("Phối đồ cho bạn");
+    const raw = sessionStorage.getItem(CHAT_STORAGE_KEY) || "";
+    expect(raw).toContain("Giá áo");
+    expect(raw).toContain("Phối đồ cho bạn");
   });
 
   it("trang admin không hiện widget", async () => {
