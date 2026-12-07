@@ -794,12 +794,12 @@ describe("OutfitComposer", () => {
         return map;
       } },
     }));
-    for (const outfit of result.outfits.filter((row) => row.label !== "NANG_CAP")) {
-      expect(outfit.total_price).toBeLessThanOrEqual(500000);
-    }
-    const top = result.outfits[0]?.items.find((row) => row.slot === "top");
-    expect(top?.color_family).toBe("white");
-    expect(top?.price).toBe(120000);
+    const mains = result.outfits.filter((row) => row.label !== "NANG_CAP");
+    expect(mains.length).toBeGreaterThan(0);
+    for (const outfit of mains) expect(outfit.total_price).toBeLessThanOrEqual(500000);
+    const shirts = mains.flatMap((outfit) => outfit.items.filter((row) => row.product_key === "SHIRT"));
+    expect(shirts).toEqual([]);
+    expect(mains[0]?.items.find((row) => row.slot === "top")?.price).toBe(120000);
   });
 
   it("phương án thay công khai không gồm món vượt ngân sách, phạm luật hoặc sai size", async () => {
