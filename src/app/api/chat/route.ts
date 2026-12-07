@@ -68,7 +68,13 @@ export async function POST(req: Request) {
               seasons: true,
             },
           },
-          variants: { select: { price: true, stock: true } },
+          images: {
+            where: { isHidden: false, type: "image" },
+            orderBy: { sortOrder: "asc" },
+            take: 1,
+            select: { url: true },
+          },
+          variants: { select: { color: true, size: true, price: true, stock: true, isPurchasable: true } },
         },
       }),
       getShopProfile(),
@@ -83,6 +89,20 @@ export async function POST(req: Request) {
       forSale: product.saleStatus === "SELLING" && !product.isDemo,
       sizeChart: chartOf(product.sizeChartJson),
       advisory: advisoryForChat(product.attributes),
+      imageUrl: product.images[0]?.url || null,
+      variants: product.variants.map((item) => ({
+        color: item.color,
+        size: item.size,
+        price: item.price,
+        stock: item.stock,
+        purchasable: item.isPurchasable,
+      })),
+      advisoryDetail: product.attributes?.status === "approved" ? {
+        status: "approved",
+        occasions: product.attributes.occasions,
+        styles: product.attributes.styles,
+        materials: product.attributes.materials,
+      } : null,
     }));
     const orderNumber = body.message.match(/PTT[A-Z0-9]+/i)?.[0];
     const phone = body.message.match(/(?:\+84|0)\d{8,10}/)?.[0];
@@ -94,16 +114,19 @@ export async function POST(req: Request) {
       : [];
     const requestedSlug = body.contextProductSlug?.trim() || "";
     const contextProduct = mapped.find((item) => item.slug === requestedSlug && item.forSale && !item.isDemo);
-    const answer = answerChat({
-      message: body.message,
-      contextProductSlug: contextProduct?.slug ?? null,
-      catalog: { products: mapped, orders, profile },
-    });
     const ttlDays = settings?.ttlDays && settings.ttlDays > 0 ? settings.ttlDays : 30;
     const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
     const session = body.sessionId
       ? await prisma.chatSession.findFirst({ where: { id: body.sessionId, deletedAt: null, expiresAt: { gt: new Date() } } })
       : null;
+    const answer = answerChat({
+      message: body.message,
+      contextProductSlug: contextProduct?.slug ?? null,
+      catalog: { products: mapped, orders, profile },
+      consultEnabled: settings?.consultEnabled === true,
+      consultProfile: session?.profile,
+      consultStage: session?.stage,
+    });
     const composed = await composeChatReply({
       message: body.message,
       grounded: answer,
@@ -120,15 +143,16 @@ export async function POST(req: Request) {
     if (composed.source === "day_cap") return jsonError(DAY_TOKEN_CAP_TEXT, 429);
     if (composed.source === "session_cap") return jsonError(SESSION_TOKEN_CAP_TEXT, 429);
     if (composed.source === "busy") {
-      return jsonOk({ text: composed.text, citations: composed.citations, intent: composed.intent, busy: true });
+      return jsonOk({ text: composed.text, citations: composed.citations, intent: composed.intent, chips: [], cards: [], busy: true });
     }
     if (composed.source === "llm" || composed.reasoningTokens > 0 || composed.costNanoUsd > 0) {
       console.info(`[chat] source=${composed.source} tokens=${composed.tokens} reasoning_tokens=${composed.reasoningTokens} cost_nano_usd=${composed.costNanoUsd}`);
     }
     const tokens = composed.tokens;
+    const profileUpdate = composed.profile ? { profile: composed.profile, stage: composed.stage || "explore" } : {};
     const saved = session
-      ? await prisma.chatSession.update({ where: { id: session.id }, data: { tokenCount: { increment: tokens } } })
-      : await prisma.chatSession.create({ data: { tokenCount: tokens, expiresAt } });
+      ? await prisma.chatSession.update({ where: { id: session.id }, data: { tokenCount: { increment: tokens }, ...profileUpdate } })
+      : await prisma.chatSession.create({ data: { tokenCount: tokens, expiresAt, ...profileUpdate } });
     await prisma.chatMessage.createMany({
       data: [
         { sessionId: saved.id, role: "user", content: maskChatText(body.message) },
@@ -140,7 +164,14 @@ export async function POST(req: Request) {
       create: { day, tokens, costNanoUsd: composed.costNanoUsd },
       update: { tokens: { increment: tokens }, costNanoUsd: { increment: composed.costNanoUsd } },
     });
-    return jsonOk({ sessionId: saved.id, text: composed.text, citations: composed.citations, intent: composed.intent });
+    return jsonOk({
+      sessionId: saved.id,
+      text: composed.text,
+      citations: composed.citations,
+      intent: composed.intent,
+      chips: composed.chips ?? [],
+      cards: composed.cards ?? [],
+    });
   } catch (err) {
     return handleApiError(err);
   }

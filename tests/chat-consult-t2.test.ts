@@ -1,0 +1,227 @@
+import { readFileSync } from "fs";
+import path from "path";
+import { describe, expect, it } from "vitest";
+import { answerChat, type ChatCatalog, type ChatProduct } from "@/lib/chat/answer";
+import { composeChatReply } from "@/lib/chat/compose";
+import type { ChatFetch } from "@/lib/chat/llm";
+import type { ConsultProduct } from "@/lib/chat/consult";
+
+const migration = readFileSync(
+  path.resolve("prisma/migrations/20261207120000_chat_consult/migration.sql"),
+  "utf8",
+);
+
+const profile = {
+  hotline: null,
+  email: null,
+  address: null,
+  hours: null,
+  zaloUrl: null as string | null,
+  freeShipThreshold: 1_000_000 as number | null,
+  returnWindowDays: null as number | null,
+};
+
+function product(input: {
+  name: string;
+  slug: string;
+  price: number;
+  stock?: number;
+  color?: string;
+  size?: string;
+  isDemo?: boolean;
+  forSale?: boolean;
+  status?: string;
+  occasions?: string[];
+  styles?: string[];
+  materials?: string[];
+}): ChatProduct {
+  const stock = input.stock ?? 4;
+  const detail: ConsultProduct["advisoryDetail"] = input.status ? {
+    status: input.status,
+    occasions: input.occasions || [],
+    styles: input.styles || [],
+    materials: input.materials || [],
+  } : null;
+  return {
+    id: input.slug,
+    name: input.name,
+    slug: input.slug,
+    price: input.price,
+    stock,
+    isDemo: input.isDemo === true,
+    forSale: input.forSale !== false,
+    sizeChart: null,
+    imageUrl: `/media/${input.slug}.jpg`,
+    variants: [{ color: input.color || "Đen", size: input.size || "M", price: input.price, stock, purchasable: true }],
+    advisoryDetail: detail?.status === "approved" ? { ...detail, status: "approved" } : detail,
+  };
+}
+
+function catalog(products: ChatProduct[], freeShipThreshold: number | null = 1_000_000): ChatCatalog {
+  return { products, orders: [], profile: { ...profile, freeShipThreshold } };
+}
+
+const play = product({
+  name: "Áo thun đi chơi",
+  slug: "ao-thun-di-choi",
+  price: 250_000,
+  color: "Đen",
+  size: "M",
+  status: "approved",
+  occasions: ["play"],
+  styles: ["basic"],
+  materials: ["Cotton"],
+});
+const pricey = product({
+  name: "Áo sơ mi lịch sự",
+  slug: "ao-so-mi",
+  price: 450_000,
+  color: "Đen",
+  size: "M",
+  status: "approved",
+  occasions: ["play"],
+  styles: ["basic"],
+  materials: ["Cotton"],
+});
+
+describe("tư vấn T2", () => {
+  it("migration chỉ thêm cột có mặc định", () => {
+    expect(migration).toContain('ADD COLUMN "consultEnabled" BOOLEAN NOT NULL DEFAULT false');
+    expect(migration).toContain(`ADD COLUMN "profile" JSONB NOT NULL DEFAULT '{}'`);
+    expect(migration).toContain(`ADD COLUMN "stage" TEXT NOT NULL DEFAULT 'explore'`);
+    const statements = migration.split(";").map((item) => item.trim()).filter(Boolean);
+    expect(statements.some((item) => /^(UPDATE|DELETE|INSERT)\b/i.test(item))).toBe(false);
+    expect(statements.every((item) => item.startsWith("--") || item.startsWith("ALTER TABLE"))).toBe(true);
+  });
+
+  it("tắt consultEnabled thì câu cũ không thành câu hỏi nhu cầu", () => {
+    const reply = answerChat({ message: "Đi chơi", catalog: catalog([play]) });
+    expect(reply.intent).toBe("answer");
+    expect(reply.cards ?? []).toEqual([]);
+    expect(reply.text).not.toContain("Mặc vào dịp nào");
+  });
+
+  it("hỏi tối đa hai ý và bỏ qua ý đã nói", () => {
+    const first = answerChat({ message: "Tư vấn giúp mình", consultEnabled: true, catalog: catalog([play, pricey]) });
+    expect(first.intent).toBe("consult_ask");
+    expect(first.chips).toEqual(["Cho mình", "Làm quà", "Đi làm", "Đi chơi", "Tập", "Ở nhà", "Xem luôn"]);
+    expect(first.text).toContain("mua cho ai");
+    expect(first.text).toContain("dịp nào");
+    const second = answerChat({
+      message: "Cho mình đi chơi",
+      consultEnabled: true,
+      consultProfile: first.profile,
+      catalog: catalog([play, pricey]),
+    });
+    expect(second.intent).toBe("consult_ask");
+    expect(second.chips).not.toContain("Đi chơi");
+    expect(second.chips).toContain("Basic");
+    expect(second.chips).toContain("Đen");
+    expect(second.profile?.recipient).toBe("self");
+    expect(second.profile?.occasion).toBe("play");
+  });
+
+  it("xem luôn gợi ý với phần đã biết và bỏ demo, nháp, hết hàng", () => {
+    const products = [
+      play,
+      pricey,
+      product({ name: "Áo nháp", slug: "ao-nhap", price: 200_000, status: "draft", occasions: ["play"], styles: ["basic"], materials: ["Cotton"] }),
+      product({ name: "Áo ẩn", slug: "ao-an", price: 200_000, isDemo: true, status: "approved", occasions: ["play"], styles: ["basic"] }),
+      product({ name: "[DEMO] Áo thun", slug: "ao-nhan-demo", price: 200_000, status: "approved", occasions: ["play"], styles: ["basic"] }),
+      product({ name: "Áo slug", slug: "demo-ao", price: 200_000, status: "approved", occasions: ["play"], styles: ["basic"] }),
+      product({ name: "Áo hết", slug: "ao-het", price: 200_000, stock: 0, status: "approved", occasions: ["play"], styles: ["basic"] }),
+      product({ name: "Áo đi làm", slug: "ao-di-lam", price: 220_000, status: "approved", occasions: ["work"], styles: ["basic"], materials: ["Kaki"] }),
+    ];
+    const reply = answerChat({
+      message: "Xem luôn",
+      consultEnabled: true,
+      consultProfile: { recipient: "self", occasion: "play", style: "basic", color: "đen", size: "M", budgetMax: 300_000 },
+      catalog: catalog(products),
+    });
+    expect(reply.intent).toBe("consult_recommend");
+    expect(reply.cards?.map((card) => card.slug)).toEqual(["ao-thun-di-choi"]);
+    expect(reply.cards?.[0]).toMatchObject({
+      name: "Áo thun đi chơi",
+      price: 250_000,
+      href: "/san-pham/ao-thun-di-choi",
+      sizes: ["M"],
+      reason: "đi chơi, basic, Cotton",
+    });
+    expect(reply.text).not.toMatch(/mã giảm|SALE|giảm còn/i);
+  });
+
+  it("không có mẫu khớp thì nói thật", () => {
+    const reply = answerChat({
+      message: "Xem luôn",
+      consultEnabled: true,
+      consultProfile: { occasion: "party", color: "đỏ" },
+      catalog: catalog([play]),
+    });
+    expect(reply.intent).toBe("consult_none");
+    expect(reply.cards).toEqual([]);
+    expect(reply.text).toContain("chưa thấy sản phẩm");
+    expect(reply.text).toContain("gặp nhân viên");
+  });
+
+  it("đắt quá chỉ đưa mẫu rẻ hơn và mức freeship thật", () => {
+    const reply = answerChat({
+      message: "Đắt quá",
+      consultEnabled: true,
+      consultProfile: { occasion: "play", style: "basic", color: "đen", size: "M", lastPrice: 450_000 },
+      catalog: catalog([play, pricey]),
+    });
+    expect(reply.intent).toBe("consult_price");
+    expect(reply.cards?.map((card) => card.price)).toEqual([250_000]);
+    expect(reply.text).toContain("không giảm giá");
+    expect(reply.text).toContain("không có mã khuyến mãi");
+    expect(reply.text.replace(/\D/g, "")).toContain("1000000");
+    expect(reply.text).not.toMatch(/mã giảm|SALE/i);
+  });
+
+  it("tư vấn size khi bật consult vẫn giữ câu thiếu bảng size", () => {
+    const reply = answerChat({
+      message: "Tư vấn size",
+      consultEnabled: true,
+      contextProductSlug: "ao-thun-di-choi",
+      catalog: catalog([play]),
+    });
+    expect(reply.intent).toBe("size_no_chart");
+    expect(reply.text).toBe("Chưa có bảng size, bạn nhắn Zalo để được tư vấn, mình không đoán số đo.");
+    expect(reply.cards ?? []).toEqual([]);
+  });
+
+  it("LLM thêm giá hoặc mã giảm thì giữ câu gốc và vẫn trả thẻ do code dựng", async () => {
+    const grounded = answerChat({
+      message: "Xem luôn",
+      consultEnabled: true,
+      consultProfile: { occasion: "play", style: "basic", color: "đen", size: "M", budgetMax: 300_000 },
+      catalog: catalog([play]),
+    });
+    const fetchImpl: ChatFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ message: { content: "Giảm còn 99.000đ, dùng mã giảm SALE." } }],
+        usage: { prompt_tokens: 20, completion_tokens: 12 },
+      }),
+    });
+    const llm = await composeChatReply({
+      message: "Xem luôn",
+      grounded,
+      provider: "openai",
+      env: { OPENAI_API_KEY: "test-key", CHAT_LLM_MODEL: "gpt-6-luna" },
+      fetchImpl,
+      sessionTokensUsed: 0,
+      dayTokensUsed: 0,
+      dayCostNanoUsd: 0,
+      sessionTokenBudget: null,
+      dailyTokenBudget: null,
+      dailyCostCapUsdCents: null,
+    });
+    expect(llm.source).toBe("fallback");
+    expect(llm.text).toBe(grounded.text);
+    expect(llm.cards).toEqual(grounded.cards);
+    expect(llm.text).not.toContain("99.000");
+    expect(llm.text).not.toContain("SALE");
+  });
+});
