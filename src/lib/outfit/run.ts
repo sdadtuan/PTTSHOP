@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { OUTFIT_CONFIG_V0, type OutfitConfig } from "./config";
-import { attachAlternatives, composeCore, isSizeUnknown, pieceLive, rescore, type BuiltOutfit, type Piece } from "./compose";
+import { attachAlternatives, composeCore, isSizeUnknown, refreshPiece, rescore, type BuiltOutfit, type Piece } from "./compose";
 import { labelOutfits } from "./diversify";
 import { outfitComposerEnabled } from "./flag";
 import { compareCode, itemIdentity, skuKey } from "./key";
@@ -37,6 +37,13 @@ export async function runOutfitComposer(raw: unknown, deps: OutfitDeps): Promise
     return { ...base(input.request_id, "NEED_INFO", config, deps.now), questions };
   }
   const budgetMax = input.budget_max ?? 0;
+  if (!framesConfigured(input, config)) {
+    return {
+      ...base(input.request_id, "NO_MATCH", config, deps.now),
+      flags: flagsFor(input, isSizeUnknown(input), true),
+      hints: { min_budget_needed: null, relax_options: [] },
+    };
+  }
   const totalMs = config.totalDeadlineMs ?? PROPOSED_TOTAL_MS;
   const externalMs = Math.min(config.externalCallTimeoutMs ?? PROPOSED_EXTERNAL_MS, totalMs);
   let expired = false;
@@ -103,27 +110,63 @@ function reconcile(selected: BuiltOutfit[], pool: BuiltOutfit[], catalog: Piece[
 }
 
 function swapOutfit(outfit: BuiltOutfit, catalog: Piece[], live: Map<string, number>, input: OutfitInput, rules: OutfitRule[], config: OutfitConfig, budgetMax: number, confidence: Confidence) {
-  let pieces = outfit.pieces.slice();
+  let pieces = outfit.pieces.map((piece) => refreshPiece(piece, live, config));
   for (let index = 0; index < pieces.length; index += 1) {
-    if (pieceLive(pieces[index], live, config)) continue;
-    const alts = outfit.items[index]?.alternatives.flatMap((group) => group.items) ?? [];
-    let replaced = false;
-    for (const alt of alts) {
-      const nextPiece = findPiece(alt, catalog);
-      if (!nextPiece || !pieceLive(nextPiece, live, config)) continue;
-      const next = pieces.slice();
-      next[index] = nextPiece;
-      const total = next.reduce((sum, row) => sum + row.price, 0);
-      if (total > budgetMax) continue;
-      if (evaluateRules(next.map((piece) => piece.item), rules, { colorAvoid: input.color_avoid, exclude: input.exclude_skus }, config).hard) continue;
-      pieces = next;
-      replaced = true;
-      break;
-    }
-    if (!replaced) return null;
+    if (pieces[index]) continue;
+    const replacement = firstFit(outfit, pieces, index, catalog, live, input, rules, config, budgetMax);
+    if (!replacement) return null;
+    pieces = replacement;
   }
-  const rebuilt = rescore(pieces, input, rules, config, budgetMax, confidence);
-  return rebuilt ? attachAlternatives(rebuilt, catalog, live, input, rules, config, budgetMax) : null;
+  if (pieces.some((piece) => !piece)) return null;
+  let concrete = pieces as Piece[];
+  if (totalOf(concrete) > budgetMax) {
+    let relieved: Piece[] | null = null;
+    for (let index = 0; index < concrete.length; index += 1) {
+      const candidate = filled(firstFit(outfit, concrete, index, catalog, live, input, rules, config, budgetMax));
+      if (candidate && totalOf(candidate) <= budgetMax) {
+        relieved = candidate;
+        break;
+      }
+    }
+    if (!relieved) return null;
+    concrete = relieved;
+  }
+  const rebuilt = rescore(concrete, input, rules, config, budgetMax, confidence);
+  if (!rebuilt || rebuilt.total_price > budgetMax) return null;
+  return attachAlternatives(rebuilt, catalog, live, input, rules, config, budgetMax);
+}
+
+function totalOf(pieces: Piece[]) {
+  return pieces.reduce((sum, piece) => sum + piece.price, 0);
+}
+
+function filled(rows: (Piece | null)[] | null): Piece[] | null {
+  if (!rows || rows.some((piece) => !piece)) return null;
+  return rows as Piece[];
+}
+
+function firstFit(outfit: BuiltOutfit, pieces: (Piece | null)[], index: number, catalog: Piece[], live: Map<string, number>, input: OutfitInput, rules: OutfitRule[], config: OutfitConfig, budgetMax: number) {
+  const alts = outfit.items[index]?.alternatives.flatMap((group) => group.items) ?? [];
+  for (const alt of alts) {
+    const found = findPiece(alt, catalog);
+    const nextPiece = found ? refreshPiece(found, live, config) : null;
+    if (!nextPiece) continue;
+    const next = pieces.slice();
+    next[index] = nextPiece;
+    if (next.some((piece) => !piece)) return next;
+    const concrete = next as Piece[];
+    if (totalOf(concrete) > budgetMax) continue;
+    if (evaluateRules(concrete.map((piece) => piece.item), rules, { colorAvoid: input.color_avoid, exclude: input.exclude_skus }, config).hard) continue;
+    return concrete;
+  }
+  return null;
+}
+
+function framesConfigured(input: OutfitInput, config: OutfitConfig) {
+  const table = config.frames;
+  if (!table) return false;
+  const lists = input.occasion ? [table[input.occasion]] : Object.values(table);
+  return lists.some((list) => Array.isArray(list) && list.length > 0);
 }
 
 function findPiece(alt: OutfitAlt, catalog: Piece[]) {
@@ -169,7 +212,15 @@ function publicOutfit(outfit: BuiltOutfit): Outfit {
     score_breakdown: outfit.score_breakdown,
     reasons: outfit.reasons,
     confidence_size: outfit.confidence_size,
-    alternatives: outfit.items.flatMap((item) => item.alternatives.map((group) => ({ slot: group.slot, items: group.items.map((alt) => ({ sku: alt.sku, price_delta: alt.price_delta })) }))),
+    alternatives: outfit.items.flatMap((item) => item.alternatives.map((group) => ({
+      slot: group.slot,
+      items: group.items.map((alt) => ({
+        sku: alt.sku,
+        price_delta: alt.price_delta,
+        product_key: alt.product_key,
+        color_family: alt.color_family ?? null,
+      })),
+    }))),
   };
 }
 

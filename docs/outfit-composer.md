@@ -30,11 +30,23 @@ Luật phối của shop không nằm trong lõi. Cổng `RulesPort` mặc đị
 - Chưa biết size thì trả nhóm `(product_key, color_family)`: `sku` null, `size` null, `available_sizes` là size còn bán, giá là giá thấp nhất trong nhóm. Lọc màu và style trước khi gom. Không chọn SKU, không đoán số đo. Freesize và phụ kiện vẫn có thể có `sku`.
 - Khung và phần ngân sách của đầm/set là null. Khung chứa slot null thì không áp trần chia, tổng vẫn không vượt `budget_max`.
 - Trần số lần đánh giá dùng chung cho mọi khung của một lượt: `topK + beamWidth * topK * (số vị trí lớn nhất − 1)`. Khung null thì trần bằng 0. Chạm trần thì `stats.truncated` là true.
-- Bước kiểm tồn sau cùng chỉ hỏi SKU của bộ đã chọn, phương án thay và bộ dự phòng, không hỏi cả catalog. Giá không đọc lại ở bước này.
+- Bước kiểm tồn sau cùng chỉ hỏi SKU của bộ đã chọn, phương án thay và bộ dự phòng, không hỏi cả catalog. Sau lần kiểm đó, món cấp sản phẩm tính lại `available_sizes`, `price` và `price_max` từ biến thể còn bán trong catalog đã tải. Không mở cổng giá mới và không đọc lại giá từ database.
+- `session_ref` là hex 64 ký tự, đúng độ dài HMAC SHA-256. Không nhận chuỗi thô ngắn hơn.
 - Ô form vừa+ôm và `softPenalty` là đề xuất vì SRS không chốt số.
 - Họ màu trung tính đề xuất: black, white, gray, beige, navy.
 - Không có nguồn bộ sưu tập nổi bật trong batch này, nên fallback không kèm SKU.
 - Chưa ghi `OutfitLog` vào database.
+
+## Điều kiện bật tính năng
+
+`frames` mặc định là `null`, nên composer luôn trả `NO_MATCH` và cờ `FRAMES_UNCONFIGURED`. Không bật `OUTFIT_COMPOSER_ENABLED=1` trên production cho tới khi chủ shop điền khung và có đường cấu hình (OC2). OC3 phải nhìn cờ `FRAMES_UNCONFIGURED` và không nói với khách "không có bộ nào hợp" khi mới chỉ là chưa cấu hình.
+
+## Giới hạn đã biết
+
+- Luật chỉ so thuộc tính của món. Chưa có điều kiện theo dịp của yêu cầu, nên luật kiểu "đi làm thì không tính món thể thao" chưa biểu diễn được. Không tự thêm điều kiện đó vào kiểu `OutfitRule`. Đây là câu hỏi mở cho chủ shop.
+- `cheapest()` chỉ kiểm luật cứng trên tổ hợp rẻ nhất của mỗi khung, nên `min_budget_needed` có thể thấp hơn số tiền thật sự cần.
+- Nhánh Nâng cấp dùng danh sách ứng viên đã bị trần chia ngân sách cắt, nên phương án nâng cấp có thể hẹp hơn catalog. Nhánh này tắt mặc định.
+- `input.now` được schema nhận nhưng lõi không đọc. Giờ kiểm tra là `deps.now`. Giữ trường để client sau này không bị `strictObject` từ chối; chưa dùng làm đồng hồ catalog.
 
 ## Câu hỏi mở
 
@@ -46,5 +58,8 @@ Luật phối của shop không nằm trong lõi. Cổng `RulesPort` mặc đị
 6. Có giữ hàng khi thêm giỏ không? OC1 không giữ.
 7. Số size tối thiểu khi chưa biết size?
 8. Có thêm `fast-check` không? OC1 dùng bộ sinh có seed tự viết.
+9. Khung theo từng dịp, và tỷ lệ `budgetSplit` của dress/set, vẫn để chủ shop điền. Đang là `null`.
+10. Có cần mã trạng thái riêng thay cho `NO_MATCH` kèm cờ `FRAMES_UNCONFIGURED` không?
+11. Luật có cần điều kiện theo dịp của yêu cầu không? Hiện chỉ so thuộc tính của món.
 
 OC2 mới nối catalog Prisma sau khi thuộc tính được duyệt. OC3 mới thay `suggest_outfit`.

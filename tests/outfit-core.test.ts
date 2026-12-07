@@ -617,6 +617,7 @@ describe("OutfitComposer", () => {
     expect(result.status).toBe("OK");
     expect(result.outfits[0]?.total_price).toBe(450000);
     expect(result.outfits[0]?.total_price).toBeLessThanOrEqual(500000);
+    expect(result.relaxations).not.toContain("BUDGET_REDISTRIBUTE");
   });
 
   it("anchor không có khung chứa slot thì không bịa khung", async () => {
@@ -665,6 +666,17 @@ describe("OutfitComposer", () => {
     const bottoms = result.outfits.flatMap((outfit) => outfit.items.filter((row) => row.slot === "bottom").map((row) => row.sku));
     expect(bottoms).toContain("TEST-BOTTOM-002");
     expect(bottoms).not.toContain("TEST-BOTTOM-001");
+    const plain = pair();
+    const withoutSport = await runOutfitComposer(request(), deps(plain));
+    const withSport = await runOutfitComposer(request(), deps(plain, { rules: rules.filter((rule) => rule.id === "work-no-sport") }));
+    expect(withSport.outfits.map((outfit) => [outfit.id, outfit.score])).toEqual(withoutSport.outfits.map((outfit) => [outfit.id, outfit.score]));
+    const street = [
+      item({ sku: "TEST-TOP-STREET", slot: "top", styles: ["street"], productKey: "TS" }),
+      item({ sku: "TEST-BOTTOM-PLAIN", slot: "bottom", colorFamily: "beige", styles: ["basic"], productKey: "BP" }),
+    ];
+    const open = await runOutfitComposer(request(), deps(street));
+    const soft = await runOutfitComposer(request(), deps(street, { rules: rules.filter((rule) => rule.id === "soft-fit") }));
+    expect((open.outfits[0]?.score ?? 0) - (soft.outfits[0]?.score ?? 0)).toBeCloseTo(OUTFIT_CONFIG_V0.softPenalty, 5);
   });
 
   it("nhiều biến thể cùng sản phẩm gom một nhóm khi chưa biết size", async () => {
@@ -704,6 +716,170 @@ describe("OutfitComposer", () => {
     const result = await pending;
     expect(result.fallback?.reason).toBe("TIMEOUT");
     vi.useRealTimers();
+  });
+
+  it("bước 8 tính lại size và giá của nhóm khi một size hết", async () => {
+    const shirt = (size: string, price: number) => item({
+      sku: `TEST-black-${size}`,
+      slot: "top",
+      productKey: "SHIRT",
+      colorFamily: "black",
+      size,
+      price,
+    });
+    const items = [
+      shirt("S", 100000),
+      shirt("M", 110000),
+      item({ sku: "TEST-BOTTOM-001", slot: "bottom", productKey: "PANT", colorFamily: "beige", price: 150000 }),
+    ];
+    let calls = 0;
+    const ask = request({ size_profile: { confidence: "unknown" }, budget_max: 500000 });
+    const run = (catalog: typeof items) => runOutfitComposer(ask, deps(catalog, {
+      inventory: { async available() {
+        calls += 1;
+        const map = stocked(catalog);
+        if (calls > 1) map.set("TEST-black-S", 0);
+        return map;
+      } },
+    }));
+    const result = await run(items);
+    const top = result.outfits[0]?.items.find((row) => row.slot === "top");
+    expect(top?.sku).toBeNull();
+    expect(top?.available_sizes).toEqual(["M"]);
+    expect(top?.price).toBe(110000);
+    expect(top?.price_max).toBeUndefined();
+    calls = 0;
+    const shuffled = await run(shuffle(mulberry32(4), items));
+    expect(JSON.stringify(shuffled.outfits)).toBe(JSON.stringify(result.outfits));
+  });
+
+  it("nhóm hết sạch size thì đổi sang nhóm khác, không trả size rỗng", async () => {
+    const items = [
+      item({ sku: "TEST-black-S", slot: "top", productKey: "SHIRT", colorFamily: "black", size: "S", price: 100000 }),
+      item({ sku: "TEST-black-M", slot: "top", productKey: "SHIRT", colorFamily: "black", size: "M", price: 110000 }),
+      item({ sku: "TEST-white-S", slot: "top", productKey: "SHIRT", colorFamily: "white", size: "S", price: 120000 }),
+      item({ sku: "TEST-BOTTOM-001", slot: "bottom", productKey: "PANT", colorFamily: "beige", price: 100000 }),
+    ];
+    let calls = 0;
+    const result = await runOutfitComposer(request({ size_profile: { confidence: "unknown" } }), deps(items, {
+      inventory: { async available() {
+        calls += 1;
+        const map = stocked(items);
+        if (calls > 1) {
+          map.set("TEST-black-S", 0);
+          map.set("TEST-black-M", 0);
+        }
+        return map;
+      } },
+    }));
+    const top = result.outfits[0]?.items.find((row) => row.slot === "top");
+    expect(top?.color_family).toBe("white");
+    expect(top?.available_sizes).toEqual(["S"]);
+    expect(top?.available_sizes?.length).toBeGreaterThan(0);
+  });
+
+  it("giá thấp nhất tăng quá ngân sách thì bộ chính không vượt ngân sách", async () => {
+    const items = [
+      item({ sku: "TEST-black-S", slot: "top", productKey: "SHIRT", colorFamily: "black", size: "S", price: 100000 }),
+      item({ sku: "TEST-black-M", slot: "top", productKey: "SHIRT", colorFamily: "black", size: "M", price: 200000 }),
+      item({ sku: "TEST-white-S", slot: "top", productKey: "OTHER", colorFamily: "white", size: "S", price: 120000 }),
+      item({ sku: "TEST-BOTTOM-001", slot: "bottom", productKey: "PANT", colorFamily: "beige", price: 350000 }),
+    ];
+    let calls = 0;
+    const result = await runOutfitComposer(request({ size_profile: { confidence: "unknown" }, budget_max: 500000 }), deps(items, {
+      inventory: { async available() {
+        calls += 1;
+        const map = stocked(items);
+        if (calls > 1) map.set("TEST-black-S", 0);
+        return map;
+      } },
+    }));
+    for (const outfit of result.outfits.filter((row) => row.label !== "NANG_CAP")) {
+      expect(outfit.total_price).toBeLessThanOrEqual(500000);
+    }
+    const top = result.outfits[0]?.items.find((row) => row.slot === "top");
+    expect(top?.color_family).toBe("white");
+    expect(top?.price).toBe(120000);
+  });
+
+  it("phương án thay công khai không gồm món vượt ngân sách, phạm luật hoặc sai size", async () => {
+    const items = [
+      item({ sku: "TEST-TOP-M", slot: "top", size: "M", price: 200000, colorFamily: "black", productKey: "A" }),
+      item({ sku: "TEST-TOP-DEAR", slot: "top", size: "M", price: 220000, colorFamily: "white", productKey: "DEAR" }),
+      item({ sku: "TEST-TOP-RED", slot: "top", size: "M", price: 110000, colorFamily: "red", productKey: "RED" }),
+      item({ sku: "TEST-TOP-XL", slot: "top", size: "XL", price: 100000, colorFamily: "navy", productKey: "XL" }),
+      item({ sku: "TEST-TOP-OK", slot: "top", size: "M", price: 205000, colorFamily: "gray", productKey: "OK" }),
+      item({ sku: "TEST-BOTTOM-001", slot: "bottom", size: "M", price: 290000, colorFamily: "beige", productKey: "B" }),
+    ];
+    const result = await runOutfitComposer(request({ budget_max: 500000 }), deps(items, {
+      rules: [{ id: "no-red", priority: 1, active: true, constraints: [{ type: "color", severity: "hard", effect: "deny", color: "red" }] }],
+    }));
+    const listed = result.outfits.flatMap((outfit) => [
+      ...outfit.alternatives.flatMap((group) => group.items.map((alt) => alt.sku)),
+      ...outfit.items.flatMap((item) => item.alternatives.flatMap((group) => group.items.map((alt) => alt.sku))),
+    ]);
+    expect(listed).not.toContain("TEST-TOP-DEAR");
+    expect(listed).not.toContain("TEST-TOP-RED");
+    expect(listed).not.toContain("TEST-TOP-XL");
+    expect(listed.some((sku) => sku === "TEST-TOP-OK" || sku === "TEST-TOP-M")).toBe(true);
+  });
+
+  it("chưa biết size và không có ưu tiên màu thì mỗi màu là một nhóm", async () => {
+    const items = [
+      item({ sku: "TEST-black-S", slot: "top", productKey: "SHIRT", colorFamily: "black", size: "S", price: 100000 }),
+      item({ sku: "TEST-black-M", slot: "top", productKey: "SHIRT", colorFamily: "black", size: "M", price: 110000 }),
+      item({ sku: "TEST-white-M", slot: "top", productKey: "SHIRT", colorFamily: "white", size: "M", price: 120000 }),
+      item({ sku: "TEST-white-L", slot: "top", productKey: "SHIRT", colorFamily: "white", size: "L", price: 130000 }),
+      item({ sku: "TEST-BOTTOM-001", slot: "bottom", productKey: "PANT", colorFamily: "beige", price: 80000 }),
+    ];
+    const result = await runOutfitComposer(request({ size_profile: { confidence: "unknown" }, n_outfits: 2, color_prefs: [] }), deps(items));
+    const tops = result.outfits.map((outfit) => outfit.items.find((row) => row.slot === "top"));
+    const black = tops.find((row) => row?.color_family === "black");
+    const white = tops.find((row) => row?.color_family === "white");
+    expect(black?.available_sizes).toEqual(["S", "M"]);
+    expect(white?.available_sizes).toEqual(["M", "L"]);
+    const preferredItems = items.map((row) => row.slot === "bottom" ? { ...row, colorFamily: "white" } : row);
+    const preferred = await runOutfitComposer(request({ size_profile: { confidence: "unknown" }, color_prefs: ["white"], n_outfits: 1 }), deps(preferredItems));
+    const chosen = preferred.outfits[0]?.items.find((row) => row.slot === "top");
+    expect(chosen?.color_family).toBe("white");
+    expect(chosen?.price).toBe(120000);
+    expect(chosen?.price).not.toBe(100000);
+  });
+
+  it("chưa có khung thì không gọi cổng catalog, tồn hay luật", async () => {
+    const catalog = vi.fn(async () => pair());
+    const inventory = vi.fn(async () => stocked(pair()));
+    const rules = vi.fn(async () => []);
+    const result = await runOutfitComposer(request(), {
+      ...deps(pair(), { config: OUTFIT_CONFIG_V0 }),
+      catalog: { listCandidates: catalog },
+      inventory: { available: inventory },
+      rules: { activeRules: rules },
+    });
+    expect(result.status).toBe("NO_MATCH");
+    expect(result.flags).toContain("FRAMES_UNCONFIGURED");
+    expect(catalog).not.toHaveBeenCalled();
+    expect(inventory).not.toHaveBeenCalled();
+    expect(rules).not.toHaveBeenCalled();
+  });
+
+  it("phương án thay cấp sản phẩm giữ product_key và màu", async () => {
+    const items = [
+      item({ sku: "TEST-black-S", slot: "top", productKey: "SHIRT", colorFamily: "black", size: "S", price: 100000 }),
+      item({ sku: "TEST-black-M", slot: "top", productKey: "SHIRT", colorFamily: "black", size: "M", price: 110000 }),
+      item({ sku: "TEST-white-S", slot: "top", productKey: "SHIRT", colorFamily: "white", size: "S", price: 130000 }),
+      item({ sku: "TEST-white-M", slot: "top", productKey: "SHIRT", colorFamily: "white", size: "M", price: 140000 }),
+      item({ sku: "TEST-navy-S", slot: "top", productKey: "SHIRT", colorFamily: "navy", size: "S", price: 150000 }),
+      item({ sku: "TEST-navy-M", slot: "top", productKey: "SHIRT", colorFamily: "navy", size: "M", price: 160000 }),
+      item({ sku: "TEST-BOTTOM-001", slot: "bottom", productKey: "PANT", colorFamily: "beige", price: 80000 }),
+    ];
+    const result = await runOutfitComposer(request({ size_profile: { confidence: "unknown" }, n_outfits: 1 }), deps(items));
+    const alts = result.outfits[0]?.alternatives.flatMap((group) => group.items) ?? [];
+    const groups = alts.filter((alt) => alt.sku == null);
+    const colors = groups.map((alt) => `${alt.product_key}:${alt.color_family}`);
+    expect(colors).toContain("SHIRT:black");
+    expect(colors).toContain("SHIRT:white");
+    expect(new Set(colors).size).toBe(colors.length);
   });
 });
 

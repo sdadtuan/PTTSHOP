@@ -16,7 +16,7 @@ export type Piece = {
   price: number;
   priceMax: number | null;
   size: string | null;
-  sizeStatus: "exact" | "near" | "unknown";
+  sizeStatus: "exact" | "near" | "unknown" | "reject";
   sizeRequested?: string;
   sizeOffered?: string;
   availableSizes: string[];
@@ -134,8 +134,9 @@ function searchPass(
     const caps = pass.useSplit ? slotCaps(budgetMax, frame, config) : null;
     const bySlot = new Map<Slot, Piece[]>();
     for (const slot of frame) {
-      const eligible = prepareSlot(input, items, stock, slot, caps?.get(slot) ?? null, pass, sizeUnknown, config);
-      for (const piece of eligible) if (!pieces.some((row) => row.identity === piece.identity)) pieces.push(piece);
+      const eligible = prepareSlot(input, items, stock, slot, caps?.get(slot) ?? null, pass, sizeUnknown, config, false);
+      const listed = prepareSlot(input, items, stock, slot, caps?.get(slot) ?? null, pass, sizeUnknown, config, true);
+      for (const piece of listed) if (!pieces.some((row) => row.identity === piece.identity)) pieces.push(piece);
       bySlot.set(slot, eligible.slice(0, config.topK));
     }
     const beam = beamSearch(frame, bySlot, input, rules, config, budgetMax, pass, allow);
@@ -162,7 +163,7 @@ function searchPass(
   return { outfits, pool: unique, pieces, relaxations: pass.relaxations };
 }
 
-function prepareSlot(input: OutfitInput, items: CatalogItem[], stock: Map<string, number>, slot: Slot, cap: number | null, pass: RelaxPass, sizeUnknown: boolean, config: OutfitConfig) {
+function prepareSlot(input: OutfitInput, items: CatalogItem[], stock: Map<string, number>, slot: Slot, cap: number | null, pass: RelaxPass, sizeUnknown: boolean, config: OutfitConfig, includeInvalid = false) {
   const anchor = input.anchor_sku ? items.find((item) => item.sku === input.anchor_sku && item.slot === slot) : undefined;
   let rows = items.filter((item) => item.slot === slot && sellable(item, stock));
   if (anchor) rows = rows.filter((item) => item.sku === anchor.sku);
@@ -176,7 +177,15 @@ function prepareSlot(input: OutfitInput, items: CatalogItem[], stock: Map<string
   }
   if (cap != null) rows = rows.filter((item) => item.price <= cap);
   if (input.gift) rows = rows.filter((item) => item.slot === "accessory" || item.sizeRun === "freesize");
-  const pieces = sizeUnknown ? groupUnknown(rows, stock, slot, config) : rows.filter((item) => sizeKnownOk(input, item, items, stock, config)).map((item) => sizedPiece(item, input, items, stock, config));
+  const pieces = sizeUnknown
+    ? groupUnknown(rows, stock, slot, config)
+    : rows.flatMap((item) => {
+      const ok = sizeKnownOk(input, item, items, stock, config);
+      if (!ok && !includeInvalid) return [];
+      const piece = sizedPiece(item, input, items, stock, config);
+      if (!ok) piece.sizeStatus = "reject";
+      return [piece];
+    });
   pieces.sort((a, b) => prelim(b.item, input) - prelim(a.item, input) || compareCode(a.identity, b.identity));
   return pieces;
 }
@@ -375,7 +384,7 @@ function toItem(piece: Piece): OutfitItem {
     color_family: piece.colorFamily,
     slot: piece.slot,
     size: piece.size,
-    size_status: piece.sizeStatus,
+    size_status: piece.sizeStatus === "reject" ? "unknown" : piece.sizeStatus,
     ...(piece.sizeRequested && piece.sizeOffered ? { size_requested: piece.sizeRequested, size_offered: piece.sizeOffered } : {}),
     available_sizes: piece.availableSizes,
     price: piece.price,
@@ -448,10 +457,11 @@ export function attachAlternatives(outfit: BuiltOutfit, pool: Piece[], stock: Ma
     if (input.anchor_sku && current.members.some((member) => member.sku === input.anchor_sku)) return item;
     const options = pool.filter((row) => row.slot === current.slot && row.identity !== current.identity && pieceLive(row, stock, config));
     const alts = options.filter((row) => {
+      if (row.sizeStatus === "reject") return false;
       if (input.gift && row.slot !== "accessory" && row.item.sizeRun !== "freesize") return false;
       if (input.exclude_skus.some((sku) => row.members.some((member) => member.sku === sku))) return false;
       if (row.colorFamily && input.color_avoid.includes(row.colorFamily)) return false;
-      if (!input.gift && !isSizeUnknown(input) && row.sizeStatus === "exact" && row.size !== requestedSize(input, row.slot) && row.item.sizeRun !== "freesize" && row.slot !== "accessory") return false;
+      if (!sizeChoiceOk(input, row)) return false;
       const replaced = next.pieces.slice();
       replaced[index] = row;
       const total = replaced.reduce((sum, piece) => sum + piece.price, 0);
@@ -463,6 +473,36 @@ export function attachAlternatives(outfit: BuiltOutfit, pool: Piece[], stock: Ma
   });
   next.alternatives = next.items.flatMap((item) => item.alternatives);
   return next;
+}
+
+function sizeChoiceOk(input: OutfitInput, row: Piece) {
+  if (input.gift || isSizeUnknown(input) || row.slot === "accessory" || row.item.sizeRun === "freesize") return true;
+  if (row.sizeStatus === "reject") return false;
+  const requested = requestedSize(input, row.slot);
+  if (!requested) return false;
+  if (row.size === requested) return true;
+  return row.sizeStatus === "near";
+}
+
+export function refreshPiece(piece: Piece, stock: Map<string, number>, config: OutfitConfig): Piece | null {
+  if (piece.sizeStatus === "reject") return null;
+  if (piece.sku) return (stock.get(piece.sku) ?? 0) >= 1 ? piece : null;
+  const needed = config.minSizesWhenUnknown ?? 1;
+  const members = piece.members.filter((member) => member.size && (stock.get(member.sku) ?? 0) >= 1);
+  const sizes = sortSizes(members.map((member) => member.size ?? ""), config);
+  if (sizes.length < needed || !members.length) return null;
+  const cheapest = [...members].sort((a, b) => a.price - b.price || compareCode(a.sku, b.sku))[0];
+  const max = Math.max(...members.map((member) => member.price));
+  return {
+    ...piece,
+    members,
+    item: cheapest,
+    price: cheapest.price,
+    priceMax: max === cheapest.price ? null : max,
+    size: null,
+    sizeStatus: "unknown",
+    availableSizes: sizes,
+  };
 }
 
 export function pieceLive(piece: Piece, stock: Map<string, number>, config: OutfitConfig) {
