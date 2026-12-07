@@ -100,7 +100,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   let stylistSlot: ReactNode = null;
   if (showStylistButton({
     chatVisible: showChat,
-    stylistButtonEnabled: (chatRow as { stylistButtonEnabled?: boolean } | null)?.stylistButtonEnabled === true,
+    stylistButtonEnabled: chatRow?.stylistButtonEnabled === true,
   })) {
     const { StylistButton } = await import("@/components/chat/stylist-button");
     stylistSlot = <StylistButton />;

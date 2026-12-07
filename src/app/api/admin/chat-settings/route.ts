@@ -3,7 +3,7 @@ import { handleApiError, jsonOk } from "@/lib/api";
 import { enforceAdmin } from "@/lib/rbac-access";
 import { CHAT_PROVIDERS } from "@/lib/chat/answer";
 import { providerReady } from "@/lib/chat/llm";
-import { stylistButtonFromBody } from "@/lib/chat/widget-ui";
+import { stylistButtonField, stylistButtonPatch } from "@/lib/chat/stylist-settings";
 import { prisma } from "@/lib/prisma";
 
 const providers = ["", "mock", "openai", "gemini", "anthropic"] as const;
@@ -14,7 +14,7 @@ export const chatSettingsBodySchema = z.object({
   sessionTokenBudget: z.number().int().positive().nullable().optional(),
   dailyTokenBudget: z.number().int().positive().nullable().optional(),
   dailyCostCapUsdCents: z.number().int().positive().max(1_000_000).nullable().optional(),
-  stylistButtonEnabled: z.boolean().optional(),
+  stylistButtonEnabled: stylistButtonField,
 });
 
 export async function GET(req: Request) {
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
       sessionTokenBudget: row?.sessionTokenBudget ?? null,
       dailyTokenBudget: row?.dailyTokenBudget ?? null,
       dailyCostCapUsdCents: row?.dailyCostCapUsdCents ?? null,
-      stylistButtonEnabled: stylistButtonFromBody((row as { stylistButtonEnabled?: boolean } | null)?.stylistButtonEnabled),
+      stylistButtonEnabled: row?.stylistButtonEnabled === true,
       keys: {
         openai: providerReady("openai"),
         gemini: providerReady("gemini"),
@@ -44,25 +44,24 @@ export async function PUT(req: Request) {
   try {
     await enforceAdmin(req);
     const body = chatSettingsBodySchema.parse(await req.json());
-    const stylistButtonEnabled = stylistButtonFromBody(body.stylistButtonEnabled);
     const fields = {
       enabled: body.enabled,
       provider: body.provider,
       sessionTokenBudget: body.sessionTokenBudget ?? null,
       dailyTokenBudget: body.dailyTokenBudget ?? null,
       dailyCostCapUsdCents: body.dailyCostCapUsdCents ?? null,
-      stylistButtonEnabled,
+      ...stylistButtonPatch(body.stylistButtonEnabled),
     };
     const row = await prisma.chatSettings.upsert({
       where: { id: "default" },
       create: { id: "default", ...fields },
       update: fields,
-    } as Parameters<typeof prisma.chatSettings.upsert>[0]);
+    });
     return jsonOk({
       enabled: row.enabled,
       provider: row.provider,
       dailyCostCapUsdCents: row.dailyCostCapUsdCents,
-      stylistButtonEnabled,
+      stylistButtonEnabled: row.stylistButtonEnabled === true,
     });
   } catch (err) {
     return handleApiError(err);

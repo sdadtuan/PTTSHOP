@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShopProfileProvider } from "@/components/cms/shop-profile-context";
 import { ChatWidget } from "@/components/chat/chat-widget";
 import { StylistButton } from "@/components/chat/stylist-button";
-import { CHAT_GREETING, STYLIST_BUTTON_LABEL, requestOpenChat, showStylistButton, stylistButtonFromBody, writeChatStore } from "@/lib/chat/widget-ui";
+import { stylistButtonField, stylistButtonPatch } from "@/lib/chat/stylist-settings";
+import { CHAT_GREETING, CHAT_PANEL_EVENT, STYLIST_BUTTON_LABEL, requestOpenChat, showStylistButton, writeChatStore } from "@/lib/chat/widget-ui";
 import type { ShopProfile } from "@/lib/shop/profile";
 
 const nav = vi.hoisted(() => ({ pathname: "/" }));
@@ -142,16 +143,38 @@ describe("nút Phối đồ cho bạn", () => {
     expect(showStylistButton({ chatVisible: false, stylistButtonEnabled: false })).toBe(false);
   });
 
-  it("thiếu field thì false, true thì giữ true, schema mặc định tắt", () => {
-    expect(stylistButtonFromBody(undefined)).toBe(false);
-    expect(stylistButtonFromBody(false)).toBe(false);
-    expect(stylistButtonFromBody(true)).toBe(true);
+  it("thiếu field thì giữ nguyên, giá trị không phải boolean thì schema từ chối", () => {
+    expect(stylistButtonPatch(undefined)).toEqual({});
+    expect(stylistButtonPatch(true)).toEqual({ stylistButtonEnabled: true });
+    expect(stylistButtonPatch(false)).toEqual({ stylistButtonEnabled: false });
+    expect(stylistButtonField.safeParse(undefined).success).toBe(true);
+    expect(stylistButtonField.safeParse("yes").success).toBe(false);
     const route = readFileSync("src/app/api/admin/chat-settings/route.ts", "utf8");
-    expect(route).toContain("stylistButtonEnabled: z.boolean().optional()");
-    expect(route).toContain("stylistButtonFromBody(body.stylistButtonEnabled)");
+    expect(route).toContain("stylistButtonPatch(body.stylistButtonEnabled)");
+    expect(route).not.toContain("stylistButtonFromBody(body.stylistButtonEnabled)");
     const schema = readFileSync("prisma/schema.prisma", "utf8");
     expect(schema).toMatch(/stylistButtonEnabled\s+Boolean\s+@default\(false\)/);
     const sql = readFileSync("prisma/migrations/20261207160000_stylist_button/migration.sql", "utf8");
     expect(sql).toContain('ADD COLUMN "stylistButtonEnabled" BOOLEAN NOT NULL DEFAULT false');
+  });
+
+  it("màn hẹp khi panel mở thì nút ẩn, đóng thì hiện lại", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width"),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    }));
+    await render();
+    expect(document.querySelector("[data-testid='stylist-button']")).not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(CHAT_PANEL_EVENT, { detail: { open: true } }));
+    });
+    expect(document.querySelector("[data-testid='stylist-button']")).toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(CHAT_PANEL_EVENT, { detail: { open: false } }));
+    });
+    expect(document.querySelector("[data-testid='stylist-button']")).not.toBeNull();
   });
 });
