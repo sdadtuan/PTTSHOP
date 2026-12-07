@@ -457,6 +457,7 @@ export function attachAlternatives(outfit: BuiltOutfit, pool: Piece[], stock: Ma
     if (input.anchor_sku && current.members.some((member) => member.sku === input.anchor_sku)) return item;
     const options = pool.filter((row) => row.slot === current.slot && row.identity !== current.identity && pieceLive(row, stock, config));
     const alts = options.filter((row) => {
+      // Phòng thủ kép với sizeChoiceOk: bỏ riêng một chốt thì test size vẫn xanh.
       if (row.sizeStatus === "reject") return false;
       if (input.gift && row.slot !== "accessory" && row.item.sizeRun !== "freesize") return false;
       if (input.exclude_skus.some((sku) => row.members.some((member) => member.sku === sku))) return false;
@@ -477,6 +478,7 @@ export function attachAlternatives(outfit: BuiltOutfit, pool: Piece[], stock: Ma
 
 function sizeChoiceOk(input: OutfitInput, row: Piece) {
   if (input.gift || isSizeUnknown(input) || row.slot === "accessory" || row.item.sizeRun === "freesize") return true;
+  // Phòng thủ kép với chốt reject trong attachAlternatives.
   if (row.sizeStatus === "reject") return false;
   const requested = requestedSize(input, row.slot);
   if (!requested) return false;

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { OUTFIT_CONFIG_V0, type OutfitConfig } from "./config";
 import { attachAlternatives, composeCore, isSizeUnknown, refreshPiece, rescore, type BuiltOutfit, type Piece } from "./compose";
-import { labelOutfits } from "./diversify";
+import { compareRank, labelOutfits } from "./diversify";
 import { outfitComposerEnabled } from "./flag";
 import { compareCode, itemIdentity, skuKey } from "./key";
 import { evaluateRules, type OutfitRule } from "./rules";
@@ -106,7 +106,10 @@ function reconcile(selected: BuiltOutfit[], pool: BuiltOutfit[], catalog: Piece[
     const swapped = swapOutfit(upgrade, catalog, live, input, rules, config, upgradeCap(budgetMax, config), confidence);
     if (swapped && swapped.total_price > budgetMax && swapped.total_price <= upgradeCap(budgetMax, config)) ready.push({ ...swapped, label: "NANG_CAP", over_budget: true, over_budget_vnd: swapped.total_price - budgetMax });
   }
-  return ready;
+  // Chỉ sắp lại bộ đã chọn. Không kéo bộ ngoài top n_outfits vào thay bộ đã rơi điểm.
+  const mains = ready.filter((outfit) => !outfit.over_budget).sort(compareRank);
+  const upgrades = ready.filter((outfit) => outfit.over_budget);
+  return [...mains, ...upgrades];
 }
 
 function swapOutfit(outfit: BuiltOutfit, catalog: Piece[], live: Map<string, number>, input: OutfitInput, rules: OutfitRule[], config: OutfitConfig, budgetMax: number, confidence: Confidence) {

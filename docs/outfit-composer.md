@@ -30,7 +30,9 @@ Luật phối của shop không nằm trong lõi. Cổng `RulesPort` mặc đị
 - Chưa biết size thì trả nhóm `(product_key, color_family)`: `sku` null, `size` null, `available_sizes` là size còn bán, giá là giá thấp nhất trong nhóm. Lọc màu và style trước khi gom. Không chọn SKU, không đoán số đo. Freesize và phụ kiện vẫn có thể có `sku`.
 - Khung và phần ngân sách của đầm/set là null. Khung chứa slot null thì không áp trần chia, tổng vẫn không vượt `budget_max`.
 - Trần số lần đánh giá dùng chung cho mọi khung của một lượt: `topK + beamWidth * topK * (số vị trí lớn nhất − 1)`. Khung null thì trần bằng 0. Chạm trần thì `stats.truncated` là true.
-- Bước kiểm tồn sau cùng chỉ hỏi SKU của bộ đã chọn, phương án thay và bộ dự phòng, không hỏi cả catalog. Sau lần kiểm đó, món cấp sản phẩm tính lại `available_sizes`, `price` và `price_max` từ biến thể còn bán trong catalog đã tải. Không mở cổng giá mới và không đọc lại giá từ database.
+- Bước kiểm tồn sau cùng chỉ hỏi SKU của bộ đã chọn, phương án thay và bộ dự phòng, không hỏi cả catalog. Sau lần kiểm đó, món cấp sản phẩm tính lại `available_sizes`, `price` và `price_max` từ biến thể còn bán trong catalog đã tải. Không mở cổng giá mới và không đọc lại giá từ database. Danh sách bộ chính được sắp lại theo điểm (đã làm tròn 6 chữ số), rồi tổng giá, rồi khóa món. Bộ `NANG_CAP` nếu có thì đứng cuối. Nhãn gán sau lần sắp này. Chỉ đổi thứ tự, không chọn lại bộ khác ngoài top.
+- `available_sizes` của món cấp sản phẩm chỉ gồm size còn bán và, khi khung đang chia ngân sách, chỉ size có giá không vượt trần của vị trí đó.
+- Tổng giá bộ cấp sản phẩm tính theo giá thấp nhất của nhóm. Khách chọn size đắt hơn (`price_max`) có thể làm tổng vượt `budget_max`. OC3 phải nói "giá từ ..." và kiểm lại tổng khi thêm giỏ.
 - `session_ref` là hex 64 ký tự, đúng độ dài HMAC SHA-256. Không nhận chuỗi thô ngắn hơn.
 - Ô form vừa+ôm và `softPenalty` là đề xuất vì SRS không chốt số.
 - Họ màu trung tính đề xuất: black, white, gray, beige, navy.
@@ -47,6 +49,8 @@ Luật phối của shop không nằm trong lõi. Cổng `RulesPort` mặc đị
 - `cheapest()` chỉ kiểm luật cứng trên tổ hợp rẻ nhất của mỗi khung, nên `min_budget_needed` có thể thấp hơn số tiền thật sự cần.
 - Nhánh Nâng cấp dùng danh sách ứng viên đã bị trần chia ngân sách cắt, nên phương án nâng cấp có thể hẹp hơn catalog. Nhánh này tắt mặc định.
 - `input.now` được schema nhận nhưng lõi không đọc. Giờ kiểm tra là `deps.now`. Giữ trường để client sau này không bị `strictObject` từ chối; chưa dùng làm đồng hồ catalog.
+- `hints.min_budget_needed` và `relax_options` tính trước bước kiểm tồn cuối. Sau bước 8 chúng có thể thấp hoặc không còn giúp (một size rẻ hết có thể đẩy giá cần lên cao hơn gợi ý). Vòng này không tính lại: `cheapest()` chỉ xem tổ hợp rẻ nhất trước bước 8, tính lại đúng cần một lượt tìm khác.
+- Hai chốt size khi gắn phương án thay (`sizeStatus === "reject"` và `sizeChoiceOk`) là phòng thủ kép có chủ ý. Bỏ một chốt thì test vẫn xanh; bỏ cả hai mới đỏ.
 
 ## Câu hỏi mở
 
