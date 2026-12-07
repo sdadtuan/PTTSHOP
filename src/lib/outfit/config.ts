@@ -6,8 +6,8 @@ export const OUTFIT_CONFIG_V0 = {
   weights: { color: 0.3, form: 0.25, occasion: 0.2, budget: 0.1, size: 0.1, business: 0.05 },
   topK: 30,
   beamWidth: 200,
-  /** Ví dụ của thiết kế, chưa phải luật của shop. */
-  budgetSplit: { top: 35, bottom: 35, outer: 20, accessory: 10, dress: 70, set: 100 } as Record<Slot, number>,
+  /** Áo/quần/khoác/phụ kiện là ví dụ ĐỀ XUẤT. Đầm và set đã chốt null = tắt, không bịa trần. */
+  budgetSplit: { top: 35, bottom: 35, outer: 20, accessory: 10, dress: null, set: null } as Record<Slot, number | null>,
   upgradeMaxOverPct: 10,
   upgradeEnabled: false,
   maxSharedMain: 1,
@@ -35,21 +35,20 @@ export const OUTFIT_CONFIG_V0 = {
   /** null = không gán nhãn NOI_BAT. */
   notableOccasionMin: null as number | null,
   sizeOrder: ["XS", "S", "M", "L", "XL", "XXL"],
-  /** Trần cứng cho tối đa 4 vị trí: topK + beamWidth * topK * 3. */
-  maxEvaluations: 30 + 200 * 30 * 3,
-  /** null trong lõi. Adapter dùng 500 ms và 1500 ms, ĐỀ XUẤT từ SRS 12.12. */
+  /** null trong lõi. Lúc chạy, run.ts dùng 500 ms và 1500 ms. ĐỀ XUẤT từ SRS 12.12. */
   externalCallTimeoutMs: null as number | null,
   totalDeadlineMs: null as number | null,
-  /** Khung ĐỀ XUẤT, không phải luật shop. Luật shop đi qua RulesPort. */
-  frames: {
-    work: [["top", "bottom"], ["top", "bottom", "outer"]],
-    play: [["top", "bottom"], ["top", "bottom", "accessory"]],
-    party: [["dress", "accessory"], ["top", "bottom"]],
-    sport: [["top", "bottom"]],
-    home: [["top", "bottom"]],
-  } as Record<Occasion, Slot[][]>,
+  /** Đã chốt null. Không bịa khung theo dịp. Test được tiêm khung. */
+  frames: null as Partial<Record<Occasion, Slot[][] | null>> | null,
+  /** ĐỀ XUẤT. Trừ điểm khi luật mềm deny. */
   softPenalty: 0.1,
 };
+
+export function evaluationCap(config: { topK: number; beamWidth: number }, slotCount: number) {
+  if (slotCount <= 0) return 0;
+  const layers = Math.max(0, slotCount - 1);
+  return config.topK + config.beamWidth * config.topK * layers;
+}
 
 export type OutfitConfig = typeof OUTFIT_CONFIG_V0;
 

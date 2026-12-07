@@ -1,13 +1,13 @@
-import { compareCode } from "./key";
+import { compareCode, itemIdentity } from "./key";
 import type { CatalogItem, Outfit } from "./types";
 import { MAIN_SLOTS } from "./types";
 
-export function sharedMain(a: { sku: string; slot: string }[], b: { sku: string; slot: string }[]) {
-  const left = new Set(a.filter((item) => (MAIN_SLOTS as readonly string[]).includes(item.slot)).map((item) => item.sku));
-  return b.filter((item) => (MAIN_SLOTS as readonly string[]).includes(item.slot) && left.has(item.sku)).length;
+export function sharedMain(a: { sku: string | null; slot: string; product_key?: string; color_family?: string | null }[], b: { sku: string | null; slot: string; product_key?: string; color_family?: string | null }[]) {
+  const left = new Set(a.filter((item) => (MAIN_SLOTS as readonly string[]).includes(item.slot)).map((item) => itemIdentity(item)));
+  return b.filter((item) => (MAIN_SLOTS as readonly string[]).includes(item.slot) && left.has(itemIdentity(item))).length;
 }
 
-export function selectDiverse<T extends { items: { sku: string; slot: string }[] }>(ranked: T[], count: number, maxSharedMain: number) {
+export function selectDiverse<T extends { items: { sku: string | null; slot: string; product_key?: string; color_family?: string | null }[] }>(ranked: T[], count: number, maxSharedMain: number) {
   const picked: T[] = [];
   for (const outfit of ranked) {
     if (picked.length >= count) break;
@@ -17,11 +17,11 @@ export function selectDiverse<T extends { items: { sku: string; slot: string }[]
   return picked;
 }
 
-export function compareRank(a: { score: number; total_price: number; items: { sku: string }[] }, b: { score: number; total_price: number; items: { sku: string }[] }) {
+export function compareRank(a: { score: number; total_price: number; items: { sku: string | null; product_key?: string; color_family?: string | null }[] }, b: { score: number; total_price: number; items: { sku: string | null; product_key?: string; color_family?: string | null }[] }) {
   if (a.score !== b.score) return b.score - a.score;
   if (a.total_price !== b.total_price) return a.total_price - b.total_price;
-  const left = a.items.map((item) => item.sku).sort(compareCode).join("|");
-  const right = b.items.map((item) => item.sku).sort(compareCode).join("|");
+  const left = a.items.map((item) => itemIdentity(item)).sort(compareCode).join("|");
+  const right = b.items.map((item) => itemIdentity(item)).sort(compareCode).join("|");
   return compareCode(left, right);
 }
 

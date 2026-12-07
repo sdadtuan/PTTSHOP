@@ -1,6 +1,13 @@
-import type { CatalogItem, Slot } from "@/lib/outfit/types";
+import { OUTFIT_CONFIG_V0, type OutfitConfig } from "@/lib/outfit/config";
+import type { CatalogItem, Occasion, Slot } from "@/lib/outfit/types";
 import type { OutfitDeps } from "@/lib/outfit/run";
 import type { OutfitRule } from "@/lib/outfit/rules";
+
+export const SESSION = "ab".repeat(32);
+
+export function framed(frame: Slot[][] = [["top", "bottom"]], occasion: Occasion = "play"): OutfitConfig {
+  return { ...OUTFIT_CONFIG_V0, frames: { [occasion]: frame } };
+}
 
 export function mulberry32(seed: number) {
   let state = seed >>> 0;
@@ -57,12 +64,13 @@ export function stocked(items: CatalogItem[], extra: Record<string, number> = {}
   return map;
 }
 
-export function deps(items: CatalogItem[], options: { stock?: Map<string, number>; rules?: OutfitRule[]; inventory?: OutfitDeps["inventory"]; catalog?: OutfitDeps["catalog"]; env?: { OUTFIT_COMPOSER_ENABLED?: string } } = {}): OutfitDeps {
+export function deps(items: CatalogItem[], options: { stock?: Map<string, number>; rules?: OutfitRule[]; inventory?: OutfitDeps["inventory"]; catalog?: OutfitDeps["catalog"]; env?: { OUTFIT_COMPOSER_ENABLED?: string }; config?: OutfitConfig } = {}): OutfitDeps {
   return {
     now: "2026-12-07T08:00:00.000Z",
     catalog: options.catalog ?? { async listCandidates() { return items; } },
     inventory: options.inventory ?? { async available() { return options.stock ?? stocked(items); } },
     rules: { async activeRules() { return options.rules ?? []; } },
+    config: options.config ?? framed(),
     env: options.env ?? { OUTFIT_COMPOSER_ENABLED: "1" },
   };
 }
@@ -70,7 +78,7 @@ export function deps(items: CatalogItem[], options: { stock?: Map<string, number
 export function request(partial: Record<string, unknown> = {}) {
   return {
     request_id: "req-1",
-    session_ref: "hashed-session",
+    session_ref: SESSION,
     occasion: "play",
     budget_max: 500000,
     size_profile: { top: "M", bottom: "M", confidence: "high" },

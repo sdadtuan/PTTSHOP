@@ -52,17 +52,28 @@ export type OutfitInput = {
 
 export type Reason = { code: string; params?: Record<string, string | number> };
 
+export type OutfitAlt = {
+  sku: string | null;
+  product_key?: string;
+  color_family?: string | null;
+  price_delta: number;
+};
+
 export type OutfitItem = {
-  sku: string;
+  sku: string | null;
+  product_key: string;
+  color_family: string | null;
   slot: Slot;
   size: string | null;
   size_status: "exact" | "near" | "unknown";
   size_requested?: string;
   size_offered?: string;
+  available_sizes: string[];
   price: number;
+  price_max?: number;
   image_url: string | null;
   url: string;
-  alternatives: { slot: Slot; items: { sku: string; price_delta: number }[] }[];
+  alternatives: { slot: Slot; items: OutfitAlt[] }[];
 };
 
 export type Outfit = {
@@ -98,5 +109,5 @@ export type OutfitResult = {
   config_version: string;
   rules_version: string;
   catalog_snapshot: string;
-  stats: { evaluations: number };
+  stats: { evaluations: number; truncated: boolean };
 };

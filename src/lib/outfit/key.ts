@@ -10,8 +10,12 @@ export function skuKey(skus: string[]) {
   return [...skus].sort(compareCode).join("|");
 }
 
-export function outfitId(skus: string[]) {
-  return createHash("sha256").update(skuKey(skus)).digest("hex").slice(0, 16);
+export function outfitId(keys: string[]) {
+  return createHash("sha256").update(skuKey(keys)).digest("hex").slice(0, 16);
+}
+
+export function itemIdentity(item: { sku: string | null; product_key?: string; color_family?: string | null }) {
+  return item.sku ?? `${item.product_key ?? ""}#${item.color_family ?? ""}`;
 }
 
 export function round6(value: number) {

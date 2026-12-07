@@ -3,13 +3,13 @@ import { OUTFIT_CONFIG_V0 } from "./config";
 import { clamp01 } from "./key";
 import type { CatalogItem, Confidence, Fit } from "./types";
 
-export function colorHarmony(colors: (string | null)[], config: OutfitConfig = OUTFIT_CONFIG_V0) {
-  if (colors.length === 0 || colors.some((color) => !color)) return 0;
+export function colorHarmony(colors: (string | null)[], config: OutfitConfig = OUTFIT_CONFIG_V0): { value: number; reason: string | null } {
+  if (colors.length === 0 || colors.some((color) => !color)) return { value: 0, reason: null };
   const accents = new Set(colors.filter((color) => color && !config.neutralFamilies.includes(color)));
-  if (accents.size >= 3) return config.colorHarmony.manyAccents;
-  if (accents.size === 2) return config.colorHarmony.twoAccents;
-  if (accents.size === 1) return config.colorHarmony.oneAccent;
-  return config.colorHarmony.neutral;
+  if (accents.size >= 3) return { value: config.colorHarmony.manyAccents, reason: "COLOR_MIXED" };
+  if (accents.size === 2) return { value: config.colorHarmony.twoAccents, reason: "COLOR_MIXED" };
+  if (accents.size === 1) return { value: config.colorHarmony.oneAccent, reason: "COLOR_ONE_ACCENT" };
+  return { value: config.colorHarmony.neutral, reason: "COLOR_NEUTRAL" };
 }
 
 export function accentCount(colors: (string | null)[], config: OutfitConfig = OUTFIT_CONFIG_V0) {
@@ -68,7 +68,7 @@ export function scoreOutfit(input: {
   const upper = input.items.find((item) => item.slot === "top" || item.slot === "dress");
   const lower = input.items.find((item) => item.slot === "bottom");
   const terms = {
-    color: colorHarmony(input.items.map((item) => item.colorFamily), config),
+    color: colorHarmony(input.items.map((item) => item.colorFamily), config).value,
     form: formBalance(upper?.fit ?? null, lower?.fit ?? (upper?.slot === "dress" ? upper.fit : null), config),
     occasion: occasionMatch(input.items, input.occasion, input.styleTags, config),
     budget: budgetFit(input.items.reduce((sum, item) => sum + item.price, 0), input.budgetMin, input.budgetMax),

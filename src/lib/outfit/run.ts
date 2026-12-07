@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { OUTFIT_CONFIG_V0, type OutfitConfig } from "./config";
-import { attachAlternatives, composeCore, isSizeUnknown, rescore, type BuiltOutfit } from "./compose";
+import { attachAlternatives, composeCore, isSizeUnknown, pieceLive, rescore, type BuiltOutfit, type Piece } from "./compose";
 import { labelOutfits } from "./diversify";
 import { outfitComposerEnabled } from "./flag";
-import { compareCode, skuKey } from "./key";
+import { compareCode, itemIdentity, skuKey } from "./key";
+import { evaluateRules, type OutfitRule } from "./rules";
 import { needInfoQuestions, parseOutfitInput } from "./schema";
 import type { CatalogPort, InventoryPort, RulesPort } from "./ports";
-import type { OutfitRule } from "./rules";
-import type { CatalogItem, Confidence, Outfit, OutfitInput, OutfitResult, OutfitStatus } from "./types";
+import type { CatalogItem, Confidence, Outfit, OutfitAlt, OutfitInput, OutfitResult, OutfitStatus } from "./types";
 import { SLOTS } from "./types";
 
 export type OutfitDeps = {
@@ -37,88 +37,117 @@ export async function runOutfitComposer(raw: unknown, deps: OutfitDeps): Promise
     return { ...base(input.request_id, "NEED_INFO", config, deps.now), questions };
   }
   const budgetMax = input.budget_max ?? 0;
-  const externalMs = Math.min(config.externalCallTimeoutMs ?? PROPOSED_EXTERNAL_MS, config.totalDeadlineMs ?? PROPOSED_TOTAL_MS);
+  const totalMs = config.totalDeadlineMs ?? PROPOSED_TOTAL_MS;
+  const externalMs = Math.min(config.externalCallTimeoutMs ?? PROPOSED_EXTERNAL_MS, totalMs);
+  let expired = false;
+  const totalTimer = setTimeout(() => {
+    expired = true;
+  }, totalMs);
   try {
     const items = await withTimeout(deps.catalog.listCandidates({ slots: [...SLOTS], now: deps.now }), externalMs, "CATALOG_ERROR");
+    if (expired) throw new PortFailure("TIMEOUT");
     const stock = await withTimeout(deps.inventory.available(items.map((item) => item.sku)), externalMs, "INVENTORY_ERROR");
-    const rules = await deps.rules.activeRules();
+    if (expired) throw new PortFailure("TIMEOUT");
+    const rules = await withTimeout(deps.rules.activeRules(), externalMs, "INTERNAL");
+    if (expired) throw new PortFailure("TIMEOUT");
     if (input.anchor_sku && !anchorSellable(input.anchor_sku, items, stock)) {
       return { ...base(input.request_id, "ANCHOR_UNAVAILABLE", config, deps.now), rules_version: "none", catalog_snapshot: "unavailable" };
     }
     const core = composeCore(input, items, stock, rules, config);
-    let outfits = core.outfits.map((outfit) => attachAlternatives(outfit, items, stock, input, budgetMax));
-    const live = await withTimeout(deps.inventory.available(skusOf(outfits, items)), externalMs, "INVENTORY_ERROR");
-    outfits = reconcile(outfits, core.pool, items, live, input, rules, config, budgetMax, core.confidence);
+    const liveSkus = skusOf(core.outfits, core.pool, core.pieces);
+    const live = liveSkus.length > 0 ? await withTimeout(deps.inventory.available(liveSkus), externalMs, "INVENTORY_ERROR") : stock;
+    if (expired) throw new PortFailure("TIMEOUT");
+    const outfits = reconcile(core.outfits, core.pool, core.pieces, live, input, rules, config, budgetMax, core.confidence);
     labelOutfits(outfits, config.notableOccasionMin, (outfit) => outfit.harmony, (outfit) => outfit.accents, (outfit) => outfit.occasionScore);
     const snapshot = createHash("sha256").update(skuKey(items.map((item) => item.sku))).digest("hex").slice(0, 16);
     const status: OutfitStatus = outfits.length > 0 ? "OK" : "NO_MATCH";
     return {
       ...base(input.request_id, status, config, deps.now),
       outfits: outfits.map(publicOutfit),
-      flags: flagsFor(input, core.sizeUnknown),
-      relaxations: core.relaxations,
+      flags: flagsFor(input, core.sizeUnknown, core.unconfigured),
+      relaxations: core.unconfigured ? [] : core.relaxations,
       follow_up: core.sizeUnknown && outfits.length > 0 ? ["ASK_SIZE"] : [],
-      hints: status === "NO_MATCH" ? { min_budget_needed: core.minBudget, relax_options: core.relaxations } : null,
+      hints: status === "NO_MATCH" ? { min_budget_needed: core.unconfigured ? null : core.minBudget, relax_options: core.unconfigured ? [] : core.tried } : null,
       rules_version: rulesVersion(rules),
       catalog_snapshot: snapshot,
-      stats: { evaluations: core.evaluations },
+      stats: { evaluations: core.evaluations, truncated: core.truncated },
     };
   } catch (error) {
     const reason = error instanceof PortFailure ? error.reason : "INTERNAL";
     return { ...base(input.request_id, "FALLBACK", config, deps.now), fallback: { reason } };
+  } finally {
+    clearTimeout(totalTimer);
   }
 }
 
-function reconcile(selected: BuiltOutfit[], pool: BuiltOutfit[], items: CatalogItem[], live: Map<string, number>, input: OutfitInput, rules: OutfitRule[], config: OutfitConfig, budgetMax: number, confidence: Confidence) {
-  const lookup = new Map(items.map((item) => [item.sku, item]));
+function reconcile(selected: BuiltOutfit[], pool: BuiltOutfit[], catalog: Piece[], live: Map<string, number>, input: OutfitInput, rules: OutfitRule[], config: OutfitConfig, budgetMax: number, confidence: Confidence) {
   const used = new Set<string>();
   const ready: BuiltOutfit[] = [];
   const queue = [...selected.filter((outfit) => !outfit.over_budget), ...pool];
   for (const outfit of queue) {
-    const key = skuKey(outfit.items.map((item) => item.sku));
-    if (used.has(key)) continue;
-    const swapped = swapOutfit(outfit, lookup, live, input, rules, config, budgetMax, confidence);
-    if (!swapped) continue;
-    const swappedKey = skuKey(swapped.items.map((item) => item.sku));
-    if (used.has(swappedKey)) continue;
-    if (ready.some((current) => current.items.filter((item) => item.slot === "top" || item.slot === "bottom" || item.slot === "dress").filter((item) => swapped.items.some((other) => other.sku === item.sku)).length > config.maxSharedMain)) continue;
-    used.add(swappedKey);
+    if (used.has(outfit.id)) continue;
+    const swapped = swapOutfit(outfit, catalog, live, input, rules, config, budgetMax, confidence);
+    if (!swapped || used.has(swapped.id)) continue;
+    const shared = ready.some((current) => current.items.filter((item) => item.slot === "top" || item.slot === "bottom" || item.slot === "dress").filter((item) => swapped.items.some((other) => itemIdentity(other) === itemIdentity(item))).length > config.maxSharedMain);
+    if (shared) continue;
+    used.add(swapped.id);
     ready.push(swapped);
     if (ready.filter((row) => !row.over_budget).length >= input.n_outfits) break;
   }
   const upgrade = selected.find((outfit) => outfit.over_budget);
   if (upgrade && config.upgradeEnabled) {
-    const swapped = swapOutfit(upgrade, lookup, live, input, rules, config, upgradeCap(budgetMax, config), confidence);
+    const swapped = swapOutfit(upgrade, catalog, live, input, rules, config, upgradeCap(budgetMax, config), confidence);
     if (swapped && swapped.total_price > budgetMax && swapped.total_price <= upgradeCap(budgetMax, config)) ready.push({ ...swapped, label: "NANG_CAP", over_budget: true, over_budget_vnd: swapped.total_price - budgetMax });
   }
   return ready;
 }
 
-function swapOutfit(outfit: BuiltOutfit, lookup: Map<string, CatalogItem>, live: Map<string, number>, input: OutfitInput, rules: OutfitRule[], config: OutfitConfig, budgetMax: number, confidence: Confidence) {
-  let source = outfit.source.map((item) => lookup.get(item.sku) ?? item);
-  for (let index = 0; index < source.length; index += 1) {
-    const item = source[index];
-    if ((live.get(item.sku) ?? 0) >= 1) continue;
-    const altSku = outfit.items[index]?.alternatives.flatMap((group) => group.items).map((alt) => alt.sku).find((sku) => (live.get(sku) ?? 0) >= 1);
-    const alt = altSku ? lookup.get(altSku) : undefined;
-    if (!alt) return null;
-    const next = source.slice();
-    next[index] = alt;
-    const total = next.reduce((sum, row) => sum + row.price, 0);
-    if (total > budgetMax) return null;
-    source = next;
+function swapOutfit(outfit: BuiltOutfit, catalog: Piece[], live: Map<string, number>, input: OutfitInput, rules: OutfitRule[], config: OutfitConfig, budgetMax: number, confidence: Confidence) {
+  let pieces = outfit.pieces.slice();
+  for (let index = 0; index < pieces.length; index += 1) {
+    if (pieceLive(pieces[index], live, config)) continue;
+    const alts = outfit.items[index]?.alternatives.flatMap((group) => group.items) ?? [];
+    let replaced = false;
+    for (const alt of alts) {
+      const nextPiece = findPiece(alt, catalog);
+      if (!nextPiece || !pieceLive(nextPiece, live, config)) continue;
+      const next = pieces.slice();
+      next[index] = nextPiece;
+      const total = next.reduce((sum, row) => sum + row.price, 0);
+      if (total > budgetMax) continue;
+      if (evaluateRules(next.map((piece) => piece.item), rules, { colorAvoid: input.color_avoid, exclude: input.exclude_skus }, config).hard) continue;
+      pieces = next;
+      replaced = true;
+      break;
+    }
+    if (!replaced) return null;
   }
-  const rebuilt = rescore(source, input, rules, config, budgetMax, confidence);
-  return rebuilt ? attachAlternatives(rebuilt, [...lookup.values()], live, input, budgetMax) : null;
+  const rebuilt = rescore(pieces, input, rules, config, budgetMax, confidence);
+  return rebuilt ? attachAlternatives(rebuilt, catalog, live, input, rules, config, budgetMax) : null;
 }
 
-function skusOf(outfits: BuiltOutfit[], items: CatalogItem[]) {
-  const skus = new Set<string>(items.map((item) => item.sku));
-  for (const outfit of outfits) {
+function findPiece(alt: OutfitAlt, catalog: Piece[]) {
+  if (alt.sku) return catalog.find((piece) => piece.sku === alt.sku);
+  return catalog.find((piece) => piece.sku == null && piece.productKey === alt.product_key && piece.colorFamily === (alt.color_family ?? null));
+}
+
+function skusOf(selected: BuiltOutfit[], pool: BuiltOutfit[], catalog: Piece[]) {
+  const ids = new Set<string>();
+  for (const outfit of [...selected, ...pool]) {
+    for (const piece of outfit.pieces) ids.add(piece.identity);
     for (const item of outfit.items) {
-      skus.add(item.sku);
-      for (const group of item.alternatives) for (const alt of group.items) skus.add(alt.sku);
+      for (const group of item.alternatives) {
+        for (const alt of group.items) {
+          const found = findPiece(alt, catalog);
+          if (found) ids.add(found.identity);
+        }
+      }
     }
+  }
+  const skus = new Set<string>();
+  for (const piece of catalog) {
+    if (!ids.has(piece.identity)) continue;
+    for (const member of piece.members) skus.add(member.sku);
   }
   return [...skus];
 }
@@ -140,12 +169,13 @@ function publicOutfit(outfit: BuiltOutfit): Outfit {
     score_breakdown: outfit.score_breakdown,
     reasons: outfit.reasons,
     confidence_size: outfit.confidence_size,
-    alternatives: outfit.alternatives,
+    alternatives: outfit.items.flatMap((item) => item.alternatives.map((group) => ({ slot: group.slot, items: group.items.map((alt) => ({ sku: alt.sku, price_delta: alt.price_delta })) }))),
   };
 }
 
-function flagsFor(input: OutfitInput, sizeUnknown: boolean) {
+function flagsFor(input: OutfitInput, sizeUnknown: boolean, unconfigured: boolean) {
   const flags: string[] = [];
+  if (unconfigured) flags.push("FRAMES_UNCONFIGURED");
   if (sizeUnknown || isSizeUnknown(input)) flags.push("size_unknown");
   if (input.gift) flags.push("gift");
   return flags;
@@ -176,7 +206,7 @@ function base(requestIdValue: string, status: OutfitStatus, config: OutfitConfig
     config_version: config.config_version,
     rules_version: "none",
     catalog_snapshot: "none",
-    stats: { evaluations: 0 },
+    stats: { evaluations: 0, truncated: false },
   };
 }
 
@@ -187,12 +217,12 @@ function requestId(raw: unknown) {
 }
 
 class PortFailure extends Error {
-  constructor(readonly reason: "CATALOG_ERROR" | "INVENTORY_ERROR" | "TIMEOUT") {
+  constructor(readonly reason: "CATALOG_ERROR" | "INVENTORY_ERROR" | "TIMEOUT" | "INTERNAL") {
     super(reason);
   }
 }
 
-async function withTimeout<T>(work: Promise<T>, ms: number, reason: "CATALOG_ERROR" | "INVENTORY_ERROR") {
+async function withTimeout<T>(work: Promise<T>, ms: number, reason: "CATALOG_ERROR" | "INVENTORY_ERROR" | "INTERNAL") {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

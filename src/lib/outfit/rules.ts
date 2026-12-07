@@ -1,3 +1,4 @@
+import { OUTFIT_CONFIG_V0, type OutfitConfig } from "./config";
 import type { CatalogItem } from "./types";
 
 export type RuleConstraint = {
@@ -18,7 +19,7 @@ export type OutfitRule = {
   constraints: RuleConstraint[];
 };
 
-export function evaluateRules(items: CatalogItem[], rules: OutfitRule[], input: { colorAvoid: string[]; exclude: string[] }) {
+export function evaluateRules(items: CatalogItem[], rules: OutfitRule[], input: { colorAvoid: string[]; exclude: string[] }, config: OutfitConfig = OUTFIT_CONFIG_V0) {
   const slots = items.map((item) => item.slot);
   if (new Set(slots).size !== slots.length) return { hard: true, penalty: 0 };
   if (items.some((item) => input.exclude.includes(item.sku))) return { hard: true, penalty: 0 };
@@ -43,7 +44,7 @@ export function evaluateRules(items: CatalogItem[], rules: OutfitRule[], input: 
     const chosen = (denies.length ? denies : hitting).slice().sort((a, b) => b.rule.priority - a.rule.priority || compareId(a.rule.id, b.rule.id))[0];
     if (chosen.constraint.effect !== "deny") continue;
     if (chosen.constraint.severity === "hard") hard = true;
-    else penalty += 0.1;
+    else penalty += config.softPenalty;
   }
   return { hard, penalty };
 }

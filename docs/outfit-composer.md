@@ -10,7 +10,12 @@ Hợp đồng vào/ra theo SRS mục 12. Thiếu dịp hoặc anchor, hoặc thi
 | --- | --- | --- |
 | Trọng số | 0,30 / 0,25 / 0,20 / 0,10 / 0,10 / 0,05 | ĐỀ XUẤT, chưa hiệu chỉnh |
 | Top-K / beam | 30 / 200 | ĐỀ XUẤT |
-| Chia ngân sách | áo 35, quần 35, khoác 20, phụ kiện 10, đầm 70 | ví dụ của thiết kế |
+| Chia ngân sách | áo 35, quần 35, khoác 20, phụ kiện 10 | ĐỀ XUẤT |
+| `budgetSplit.dress` / `set` | null | đã chốt: tắt, không bịa trần |
+| Khung theo dịp | null | đã chốt: tắt. Không có khung thì `FRAMES_UNCONFIGURED` |
+| `softPenalty` | 0,10 | ĐỀ XUẤT |
+| Ô form vừa+ôm (`regular\|slim`, `slim\|regular`) | 0,80 | ĐỀ XUẤT, SRS không ghi ô này |
+| Form khi chỉ có đầm | dùng fit của đầm cho cả hai vế | ĐỀ XUẤT |
 | Nâng cấp | trần 10%, `upgradeEnabled` tắt | chờ chủ shop |
 | `maxSharedMain` | 1 | ĐỀ XUẤT |
 | `minSizesWhenUnknown` | null (dùng tối thiểu 1 size còn bán) | chưa chốt |
@@ -22,8 +27,11 @@ Luật phối của shop không nằm trong lõi. Cổng `RulesPort` mặc đị
 
 ## Giả định
 
-- Chưa biết size thì lấy SKU rẻ nhất của sản phẩm còn ít nhất một size, nhưng `size` trả về null. Không suy số đo.
-- Ô form vừa+ôm trong ma trận là đề xuất vì SRS không ghi ô đó.
+- Chưa biết size thì trả nhóm `(product_key, color_family)`: `sku` null, `size` null, `available_sizes` là size còn bán, giá là giá thấp nhất trong nhóm. Lọc màu và style trước khi gom. Không chọn SKU, không đoán số đo. Freesize và phụ kiện vẫn có thể có `sku`.
+- Khung và phần ngân sách của đầm/set là null. Khung chứa slot null thì không áp trần chia, tổng vẫn không vượt `budget_max`.
+- Trần số lần đánh giá dùng chung cho mọi khung của một lượt: `topK + beamWidth * topK * (số vị trí lớn nhất − 1)`. Khung null thì trần bằng 0. Chạm trần thì `stats.truncated` là true.
+- Bước kiểm tồn sau cùng chỉ hỏi SKU của bộ đã chọn, phương án thay và bộ dự phòng, không hỏi cả catalog. Giá không đọc lại ở bước này.
+- Ô form vừa+ôm và `softPenalty` là đề xuất vì SRS không chốt số.
 - Họ màu trung tính đề xuất: black, white, gray, beige, navy.
 - Không có nguồn bộ sưu tập nổi bật trong batch này, nên fallback không kèm SKU.
 - Chưa ghi `OutfitLog` vào database.

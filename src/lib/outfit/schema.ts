@@ -5,7 +5,7 @@ const sizeCode = z.string().max(8);
 
 export const outfitInputSchema = z.strictObject({
   request_id: z.string().min(1).max(64),
-  session_ref: z.string().min(1).max(128),
+  session_ref: z.string().regex(/^[a-f0-9]{64}$/),
   occasion: z.enum(OCCASIONS).optional(),
   budget_min: z.number().int().min(0).optional(),
   budget_max: z.number().int().min(1).optional(),
@@ -15,8 +15,8 @@ export const outfitInputSchema = z.strictObject({
     confidence: z.enum(CONFIDENCE).optional(),
   }).optional(),
   style_tags: z.array(z.enum(STYLE_TAGS)).max(5).optional(),
-  color_prefs: z.array(z.string().min(1).max(32)).max(5).optional(),
-  color_avoid: z.array(z.string().min(1).max(32)).max(5).optional(),
+  color_prefs: z.array(z.string().regex(/^[a-z][a-z_]{0,31}$/)).max(5).optional(),
+  color_avoid: z.array(z.string().regex(/^[a-z][a-z_]{0,31}$/)).max(5).optional(),
   anchor_sku: z.string().min(1).max(64).optional(),
   exclude_skus: z.array(z.string().min(1).max(64)).max(50).optional(),
   gift: z.boolean().optional(),
