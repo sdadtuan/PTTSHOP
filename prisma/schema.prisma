@@ -1297,6 +1297,8 @@ model ChatSettings {
   /// Trần chi phí mỗi ngày, cent USD. Null = chỉ dùng trần token.
   dailyCostCapUsdCents Int?
   ttlDays            Int     @default(30)
+  /// Hỏi nhu cầu và gợi ý theo thuộc tính đã duyệt. Mặc định tắt, trợ lý giữ cách trả lời cũ.
+  consultEnabled     Boolean @default(false)
 }
 
 model ChatSession {
@@ -1306,6 +1308,10 @@ model ChatSession {
   expiresAt  DateTime
   deletedAt  DateTime?
   createdAt  DateTime      @default(now())
+  /// Slot nhu cầu đã khai. {} với phiên cũ.
+  profile    Json          @default("{}")
+  /// explore | recommend. Phiên cũ là explore.
+  stage      String        @default("explore")
   messages   ChatMessage[]
 
   @@index([expiresAt])

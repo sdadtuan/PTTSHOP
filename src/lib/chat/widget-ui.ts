@@ -8,9 +8,19 @@ export const CHAT_LIMIT = 500;
 
 export type ChatRole = "user" | "assistant" | "error";
 
-export type ChatIntent = "handoff" | "size_no_chart" | "answer";
+export type ChatIntent = "handoff" | "size_no_chart" | "answer" | "consult_ask" | "consult_recommend" | "consult_none" | "consult_price";
 
-export type ChatTurn = { role: ChatRole; text: string; at: string; intent?: ChatIntent };
+export type ChatCard = {
+  slug: string;
+  name: string;
+  price: number;
+  imageUrl: string | null;
+  sizes: string[];
+  href: string;
+  reason: string;
+};
+
+export type ChatTurn = { role: ChatRole; text: string; at: string; intent?: ChatIntent; chips?: string[]; cards?: ChatCard[] };
 
 export type ChatStored = {
   sessionId: string | null;
@@ -78,8 +88,40 @@ export function chatLinkLabel(href: string) {
 }
 
 export function readChatIntent(value: unknown): ChatIntent {
-  if (value === "handoff" || value === "size_no_chart" || value === "answer") return value;
+  if (
+    value === "handoff"
+    || value === "size_no_chart"
+    || value === "answer"
+    || value === "consult_ask"
+    || value === "consult_recommend"
+    || value === "consult_none"
+    || value === "consult_price"
+  ) return value;
   return "answer";
+}
+
+export function readChatChips(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 8);
+}
+
+export function readChatCards(value: unknown): ChatCard[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const card = item as Partial<ChatCard>;
+    if (typeof card.name !== "string" || typeof card.href !== "string" || typeof card.price !== "number") return [];
+    if (!card.href.startsWith("/san-pham/")) return [];
+    return [{
+      slug: typeof card.slug === "string" ? card.slug : "",
+      name: card.name,
+      price: card.price,
+      imageUrl: typeof card.imageUrl === "string" ? card.imageUrl : null,
+      sizes: Array.isArray(card.sizes) ? card.sizes.filter((size): size is string => typeof size === "string") : [],
+      href: card.href,
+      reason: typeof card.reason === "string" ? card.reason : "",
+    }];
+  }).slice(0, 3);
 }
 
 /** Câu nút gặp nhân viên. Không đọc nội dung câu API. */
@@ -134,7 +176,11 @@ export function parseChatStored(raw: string): ChatStored {
           role: turn.role,
           text: turn.text.slice(0, CHAT_LIMIT),
           at: typeof turn.at === "string" ? turn.at : "",
-          ...(turn.role === "assistant" ? { intent: readChatIntent((turn as ChatTurn).intent) } : {}),
+          ...(turn.role === "assistant" ? {
+            intent: readChatIntent((turn as ChatTurn).intent),
+            chips: readChatChips((turn as ChatTurn).chips),
+            cards: readChatCards((turn as ChatTurn).cards),
+          } : {}),
         }))
       : [];
     return {

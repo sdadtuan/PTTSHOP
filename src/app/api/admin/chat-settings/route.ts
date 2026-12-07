@@ -13,6 +13,7 @@ const bodySchema = z.object({
   sessionTokenBudget: z.number().int().positive().nullable().optional(),
   dailyTokenBudget: z.number().int().positive().nullable().optional(),
   dailyCostCapUsdCents: z.number().int().positive().max(1_000_000).nullable().optional(),
+  consultEnabled: z.boolean().optional(),
 });
 
 export async function GET(req: Request) {
@@ -26,6 +27,7 @@ export async function GET(req: Request) {
       sessionTokenBudget: row?.sessionTokenBudget ?? null,
       dailyTokenBudget: row?.dailyTokenBudget ?? null,
       dailyCostCapUsdCents: row?.dailyCostCapUsdCents ?? null,
+      consultEnabled: row?.consultEnabled === true,
       keys: {
         openai: providerReady("openai"),
         gemini: providerReady("gemini"),
@@ -50,6 +52,7 @@ export async function PUT(req: Request) {
         sessionTokenBudget: body.sessionTokenBudget ?? null,
         dailyTokenBudget: body.dailyTokenBudget ?? null,
         dailyCostCapUsdCents: body.dailyCostCapUsdCents ?? null,
+        consultEnabled: body.consultEnabled === true,
       },
       update: {
         enabled: body.enabled,
@@ -57,6 +60,7 @@ export async function PUT(req: Request) {
         sessionTokenBudget: body.sessionTokenBudget ?? null,
         dailyTokenBudget: body.dailyTokenBudget ?? null,
         dailyCostCapUsdCents: body.dailyCostCapUsdCents ?? null,
+        consultEnabled: body.consultEnabled === true,
       },
     });
     return jsonOk({ enabled: row.enabled, provider: row.provider, dailyCostCapUsdCents: row.dailyCostCapUsdCents });
