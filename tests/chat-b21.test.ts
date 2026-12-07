@@ -145,7 +145,7 @@ describe("chatbot có căn cứ", () => {
     expect(grounded.tool).toBe("suggest_size");
     expect(grounded.intent).toBe("size_no_chart");
     expect(llm.intent).toBe("size_no_chart");
-    expect(grounded.text).toContain("không đoán");
+    expect(grounded.text).toBe("Chưa có bảng size cho sản phẩm này, nên mình không đoán số đo.");
     expect(grounded.text).not.toMatch(/\b(S|M|L|XL)\b/);
     expectSame(grounded, llm);
   });
