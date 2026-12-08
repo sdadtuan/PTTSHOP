@@ -18,6 +18,7 @@ export type ChatStored = {
   opened: boolean;
   retry: string | null;
   startedAt: string | null;
+  stylistPending?: boolean;
 };
 
 export const EMPTY_CHAT: ChatStored = {
@@ -143,6 +144,7 @@ export function parseChatStored(raw: string): ChatStored {
       opened: parsed.opened === true,
       retry: typeof parsed.retry === "string" ? parsed.retry : null,
       startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : null,
+      stylistPending: parsed.stylistPending === true,
     };
   } catch {
     return EMPTY_CHAT;
@@ -182,11 +184,13 @@ export function chatStoreServerSnapshot() {
 
 export const STYLIST_BUTTON_LABEL = "Phối đồ cho bạn";
 
+export const STYLIST_INTRO_LINE = "Bạn Cần Tư Vấn Phối Đồ Như Thế Nào?";
+
 export const CHAT_OPEN_EVENT = "ptt-chat-open";
 
 export const CHAT_PANEL_EVENT = "ptt-chat-panel";
 
-export type ChatOpenDetail = { message?: string; send?: boolean };
+export type ChatOpenDetail = { kind?: "stylist-intro" };
 
 /** Mở panel chat. Không đọc hay ghi trường `opened` trong sessionStorage. */
 export function requestOpenChat(detail?: ChatOpenDetail) {
@@ -202,11 +206,6 @@ export function notifyChatPanel(open: boolean) {
 /** Nút chỉ hiện khi trợ lý đang hiện và cờ admin bật. */
 export function showStylistButton(input: { chatVisible: boolean; stylistButtonEnabled: boolean }) {
   return input.chatVisible === true && input.stylistButtonEnabled === true;
-}
-
-/** Thiếu field hoặc khác true thì coi như tắt. */
-export function stylistButtonFromBody(value: unknown) {
-  return value === true;
 }
 
 export function writeChatStore(value: ChatStored | null) {

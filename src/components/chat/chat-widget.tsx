@@ -18,6 +18,7 @@ import {
   CHAT_OPEN_EVENT,
   notifyChatPanel,
   handoffLine,
+  STYLIST_INTRO_LINE,
   parseChatStored,
   priceChipMessage,
   readChatIntent,
@@ -120,20 +121,30 @@ export function ChatWidget() {
   }, [open]);
 
   const openRef = useRef(open);
-  const sendRef = useRef(send);
   const openPanelRef = useRef(openPanel);
 
   useEffect(() => {
     openRef.current = open;
-    sendRef.current = send;
     openPanelRef.current = openPanel;
   });
 
   useEffect(() => {
     function onOpen(event: Event) {
       const detail = (event as CustomEvent<ChatOpenDetail>).detail;
+      if (detail?.kind === "stylist-intro") {
+        const current = parseChatStored(chatStoreSnapshot());
+        const hasIntro = current.turns.some((turn) => turn.role === "assistant" && turn.text === STYLIST_INTRO_LINE);
+        writeChatStore({
+          ...current,
+          opened: true,
+          stylistPending: true,
+          startedAt: current.startedAt || nowIso(),
+          turns: hasIntro ? current.turns : [...current.turns, { role: "assistant", text: STYLIST_INTRO_LINE, intent: "answer", at: nowIso() }],
+        });
+        setOpen(true);
+        return;
+      }
       if (!openRef.current) openPanelRef.current();
-      if (detail?.send === true && typeof detail.message === "string") void sendRef.current(detail.message, true);
     }
     window.addEventListener(CHAT_OPEN_EVENT, onOpen);
     return () => window.removeEventListener(CHAT_OPEN_EVENT, onOpen);
@@ -173,6 +184,7 @@ export function ChatWidget() {
         body: JSON.stringify({
           ...(current.sessionId ? { sessionId: current.sessionId } : {}),
           message: text,
+          ...(current.stylistPending ? { stylist: true } : {}),
           ...(productSlug ? { contextProductSlug: productSlug } : {}),
         }),
       });
@@ -186,9 +198,11 @@ export function ChatWidget() {
         });
         return;
       }
+      const leaveStylist = data.intent === "handoff" || /đơn|tra cứu|mã đơn|PTT/i.test(text) || /zalo|gặp người|nhân viên/i.test(text);
       save({
         ...latest,
         retry: null,
+        stylistPending: leaveStylist ? false : latest.stylistPending,
         sessionId: data.sessionId || latest.sessionId,
         turns: [...latest.turns.filter((turn) => turn.role !== "error"), { role: "assistant", text: data.text || "", intent: readChatIntent(data.intent), at: nowIso() }],
       });

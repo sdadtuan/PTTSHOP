@@ -32,7 +32,7 @@ export function StylistButton() {
       type="button"
       data-testid="stylist-button"
       aria-label={STYLIST_BUTTON_LABEL}
-      onClick={() => requestOpenChat({ message: STYLIST_BUTTON_LABEL, send: true })}
+      onClick={() => requestOpenChat({ kind: "stylist-intro" })}
       className="fixed z-30 right-[max(0.75rem,env(safe-area-inset-right))] bottom-[calc(var(--ptt-cookie-offset,0px)+1rem+env(safe-area-inset-bottom))] rounded-full bg-[var(--accent-ink)] px-4 py-2.5 text-sm font-semibold text-white shadow-md hover:bg-[var(--accent-ink)]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--accent-ink)] md:right-[max(1rem,env(safe-area-inset-right))]"
     >
       {STYLIST_BUTTON_LABEL}

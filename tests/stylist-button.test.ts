@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShopProfileProvider } from "@/components/cms/shop-profile-context";
 import { ChatWidget } from "@/components/chat/chat-widget";
 import { StylistButton } from "@/components/chat/stylist-button";
+import { answerChat } from "@/lib/chat/answer";
 import { stylistButtonField, stylistButtonPatch } from "@/lib/chat/stylist-settings";
-import { CHAT_GREETING, CHAT_PANEL_EVENT, STYLIST_BUTTON_LABEL, requestOpenChat, showStylistButton, writeChatStore } from "@/lib/chat/widget-ui";
+import { CHAT_GREETING, CHAT_PANEL_EVENT, STYLIST_BUTTON_LABEL, STYLIST_INTRO_LINE, parseChatStored, requestOpenChat, showStylistButton, writeChatStore } from "@/lib/chat/widget-ui";
 import type { ShopProfile } from "@/lib/shop/profile";
 
 const nav = vi.hoisted(() => ({ pathname: "/" }));
@@ -109,7 +110,7 @@ describe("nút Phối đồ cho bạn", () => {
     expect(widget).toContain("left-3");
   });
 
-  it("bấm mở panel và gửi đúng câu, không xóa hội thoại có sẵn", async () => {
+  it("bấm mở panel và hiện một lượt trợ lý, không gửi tin khách", async () => {
     writeChatStore({
       sessionId: null,
       turns: [{ role: "user", text: "Giá áo", at: "2026-12-07T00:00:00.000Z" }],
@@ -122,17 +123,27 @@ describe("nút Phối đồ cho bạn", () => {
     await act(async () => {});
     expect(document.querySelector("[role='dialog']")).not.toBeNull();
     expect(document.querySelector("[data-testid='chat-greeting']")?.textContent).toBe(CHAT_GREETING);
-    expect(calls.at(-1)?.body?.message).toBe("Phối đồ cho bạn");
+    expect(calls).toHaveLength(0);
     expect(document.body.textContent).toContain("Giá áo");
-    expect(document.body.textContent).toContain("Phối đồ cho bạn");
+    expect(document.body.textContent).toContain(STYLIST_INTRO_LINE);
+    const stored = parseChatStored(sessionStorage.getItem("ptt-chat-session") || "");
+    const intros = stored.turns.filter((turn) => turn.role === "assistant" && turn.text === STYLIST_INTRO_LINE);
+    expect(intros).toHaveLength(1);
+    expect(stored.turns.some((turn) => turn.role === "user" && turn.text === STYLIST_BUTTON_LABEL)).toBe(false);
+    expect(stored.stylistPending).toBe(true);
+    click(document.querySelector("[data-testid='stylist-button']")!);
+    await act(async () => {});
+    const again = parseChatStored(sessionStorage.getItem("ptt-chat-session") || "");
+    expect(again.turns.filter((turn) => turn.text === STYLIST_INTRO_LINE)).toHaveLength(1);
+    expect(calls).toHaveLength(0);
   });
 
-  it("requestOpenChat phát sự kiện, không đụng sessionStorage", () => {
+  it("requestOpenChat phát sự kiện intro, không đụng sessionStorage", () => {
     const spy = vi.spyOn(window, "dispatchEvent");
-    requestOpenChat({ message: STYLIST_BUTTON_LABEL, send: true });
+    requestOpenChat({ kind: "stylist-intro" });
     const event = spy.mock.calls.at(-1)?.[0] as CustomEvent;
     expect(event.type).toBe("ptt-chat-open");
-    expect(event.detail).toEqual({ message: "Phối đồ cho bạn", send: true });
+    expect(event.detail).toEqual({ kind: "stylist-intro" });
     expect(sessionStorage.getItem("ptt-chat-session")).toBeNull();
   });
 
@@ -151,11 +162,24 @@ describe("nút Phối đồ cho bạn", () => {
     expect(stylistButtonField.safeParse("yes").success).toBe(false);
     const route = readFileSync("src/app/api/admin/chat-settings/route.ts", "utf8");
     expect(route).toContain("stylistButtonPatch(body.stylistButtonEnabled)");
-    expect(route).not.toContain("stylistButtonFromBody(body.stylistButtonEnabled)");
+    const ui = readFileSync("src/lib/chat/widget-ui.ts", "utf8");
+    expect(ui).not.toContain("function stylistButtonFromBody");
     const schema = readFileSync("prisma/schema.prisma", "utf8");
     expect(schema).toMatch(/stylistButtonEnabled\s+Boolean\s+@default\(false\)/);
     const sql = readFileSync("prisma/migrations/20261207160000_stylist_button/migration.sql", "utf8");
     expect(sql).toContain('ADD COLUMN "stylistButtonEnabled" BOOLEAN NOT NULL DEFAULT false');
+  });
+
+  it("cờ stylist đi vào suggest_outfit, tra đơn và gặp nhân viên giữ nhánh cũ", () => {
+    const catalog = {
+      products: [],
+      orders: [],
+      profile: { hotline: null, email: null, address: null, hours: null, zaloUrl: null, freeShipThreshold: null, returnWindowDays: null },
+    };
+    expect(answerChat({ message: "đi làm, 500k", stylist: true, catalog }).tool).toBe("suggest_outfit");
+    expect(answerChat({ message: "đi làm, 500k", catalog }).tool).not.toBe("suggest_outfit");
+    expect(answerChat({ message: "Tra đơn PTT1 số 0901234567", stylist: true, catalog }).tool).toBe("lookup_order");
+    expect(answerChat({ message: "Cho mình gặp nhân viên", stylist: true, catalog }).intent).toBe("handoff");
   });
 
   it("màn hẹp khi panel mở thì nút ẩn, đóng thì hiện lại", async () => {
