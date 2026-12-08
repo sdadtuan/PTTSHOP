@@ -8,7 +8,9 @@ export const CHAT_LIMIT = 500;
 
 export type ChatRole = "user" | "assistant" | "error";
 
-export type ChatTurn = { role: ChatRole; text: string; at: string };
+export type ChatIntent = "handoff" | "size_no_chart" | "answer";
+
+export type ChatTurn = { role: ChatRole; text: string; at: string; intent?: ChatIntent };
 
 export type ChatStored = {
   sessionId: string | null;
@@ -75,15 +77,15 @@ export function chatLinkLabel(href: string) {
   return "Trang";
 }
 
-/** Câu chuyển nhân viên: bỏ đường dẫn thô. Null nếu không phải câu đó. */
-export function presentStaffHandoff(text: string) {
-  if (/chưa có liên kết Zalo/i.test(text)) {
-    return "PTT Shop chưa có liên kết Zalo. Bạn để lại lời nhắn tại trang liên hệ.";
-  }
-  if (/nhắn Zalo/i.test(text)) {
-    return "Bạn có thể nhắn Zalo hoặc để lại lời nhắn tại trang liên hệ.";
-  }
-  return null;
+export function readChatIntent(value: unknown): ChatIntent {
+  if (value === "handoff" || value === "size_no_chart" || value === "answer") return value;
+  return "answer";
+}
+
+/** Câu nút gặp nhân viên. Không đọc nội dung câu API. */
+export function handoffLine(hasZalo: boolean) {
+  if (hasZalo) return "Bạn có thể nhắn Zalo hoặc để lại lời nhắn tại trang liên hệ.";
+  return "PTT Shop chưa có liên kết Zalo. Bạn để lại lời nhắn tại trang liên hệ.";
 }
 
 const LINK = /(https:\/\/[^\s<>"']+|(?<![:/])\/(?!\/)[A-Za-z0-9][A-Za-z0-9/_-]*)/g;
@@ -128,7 +130,12 @@ export function parseChatStored(raw: string): ChatStored {
           if (!item || typeof item !== "object") return false;
           const turn = item as ChatTurn;
           return (turn.role === "user" || turn.role === "assistant" || turn.role === "error") && typeof turn.text === "string";
-        }).map((turn) => ({ role: turn.role, text: turn.text.slice(0, CHAT_LIMIT), at: typeof turn.at === "string" ? turn.at : "" }))
+        }).map((turn) => ({
+          role: turn.role,
+          text: turn.text.slice(0, CHAT_LIMIT),
+          at: typeof turn.at === "string" ? turn.at : "",
+          ...(turn.role === "assistant" ? { intent: readChatIntent((turn as ChatTurn).intent) } : {}),
+        }))
       : [];
     return {
       sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : null,

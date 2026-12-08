@@ -79,6 +79,7 @@ export async function cleanDb(prisma: PrismaClient) {
   await prisma.productRelation.deleteMany();
   await prisma.recommendationSettings.deleteMany();
   await prisma.productCollection.deleteMany();
+  await prisma.productAttributes.deleteMany();
   await prisma.productVariant.deleteMany();
   await prisma.productImage.deleteMany();
   await prisma.product.deleteMany();

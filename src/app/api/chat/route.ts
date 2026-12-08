@@ -9,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { publicCatalogWhere } from "@/lib/catalog-visibility";
 import { phonesMatch } from "@/lib/phone";
 import { getShopProfile } from "@/lib/shop/load";
+import { advisoryForChat } from "@/lib/catalog/advisory";
 
 const bodySchema = z.object({
   sessionId: z.string().min(8).max(80).nullish(),
@@ -56,6 +57,17 @@ export async function POST(req: Request) {
           isDemo: true,
           saleStatus: true,
           sizeChartJson: true,
+          attributes: {
+            select: {
+              status: true,
+              occasions: true,
+              styles: true,
+              fit: true,
+              materials: true,
+              gender: true,
+              seasons: true,
+            },
+          },
           variants: { select: { price: true, stock: true } },
         },
       }),
@@ -70,6 +82,7 @@ export async function POST(req: Request) {
       isDemo: product.isDemo,
       forSale: product.saleStatus === "SELLING" && !product.isDemo,
       sizeChart: chartOf(product.sizeChartJson),
+      advisory: advisoryForChat(product.attributes),
     }));
     const orderNumber = body.message.match(/PTT[A-Z0-9]+/i)?.[0];
     const phone = body.message.match(/(?:\+84|0)\d{8,10}/)?.[0];
@@ -107,7 +120,7 @@ export async function POST(req: Request) {
     if (composed.source === "day_cap") return jsonError(DAY_TOKEN_CAP_TEXT, 429);
     if (composed.source === "session_cap") return jsonError(SESSION_TOKEN_CAP_TEXT, 429);
     if (composed.source === "busy") {
-      return jsonOk({ text: composed.text, citations: composed.citations, busy: true });
+      return jsonOk({ text: composed.text, citations: composed.citations, intent: composed.intent, busy: true });
     }
     if (composed.source === "llm" || composed.reasoningTokens > 0 || composed.costNanoUsd > 0) {
       console.info(`[chat] source=${composed.source} tokens=${composed.tokens} reasoning_tokens=${composed.reasoningTokens} cost_nano_usd=${composed.costNanoUsd}`);
@@ -127,7 +140,7 @@ export async function POST(req: Request) {
       create: { day, tokens, costNanoUsd: composed.costNanoUsd },
       update: { tokens: { increment: tokens }, costNanoUsd: { increment: composed.costNanoUsd } },
     });
-    return jsonOk({ sessionId: saved.id, text: composed.text, citations: composed.citations });
+    return jsonOk({ sessionId: saved.id, text: composed.text, citations: composed.citations, intent: composed.intent });
   } catch (err) {
     return handleApiError(err);
   }

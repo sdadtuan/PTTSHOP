@@ -16,6 +16,8 @@ export type ChatProduct = {
   isDemo: boolean;
   forSale: boolean;
   sizeChart: ChatSizeChart | null;
+  /** Nhãn đã duyệt. Nháp không được đưa vào. */
+  advisory?: string[];
 };
 
 export type ChatOrder = {
@@ -32,10 +34,13 @@ export type ChatCatalog = {
 
 export type Citation = { source: string; detail: string };
 
+export type ChatIntent = "handoff" | "size_no_chart" | "answer";
+
 export type ChatAnswer = {
   text: string;
   citations: Citation[];
   tool: string | null;
+  intent: ChatIntent;
 };
 
 const REFUSE =
@@ -120,6 +125,7 @@ function clarifyProducts(products: ChatProduct[], tool: string): ChatAnswer {
     text: `Bạn muốn hỏi sản phẩm nào: ${shown.map((item) => item.name).join(", ")}?`,
     citations: shown.map((item) => ({ source: "product", detail: item.slug })),
     tool,
+    intent: "answer",
   };
 }
 
@@ -163,22 +169,24 @@ function policyAnswer(message: string, profile: ChatCatalog["profile"]): ChatAns
   const text = message.toLowerCase();
   if (/freeship|miễn phí vận chuyển/.test(text)) {
     if (profile.freeShipThreshold == null) {
-      return { text: "PTT Shop chưa công bố ngưỡng miễn phí vận chuyển.", citations: [{ source: "shop", detail: "freeShipThreshold" }], tool: null };
+      return { text: "PTT Shop chưa công bố ngưỡng miễn phí vận chuyển.", citations: [{ source: "shop", detail: "freeShipThreshold" }], tool: null, intent: "answer" };
     }
     return {
       text: `Miễn phí vận chuyển từ ${money(profile.freeShipThreshold)}.`,
       citations: [{ source: "shop", detail: `freeShipThreshold=${profile.freeShipThreshold}` }],
       tool: null,
+      intent: "answer",
     };
   }
   if (/đổi trả|đổi hàng/.test(text)) {
     if (profile.returnWindowDays == null) {
-      return { text: "PTT Shop chưa công bố số ngày đổi trả.", citations: [{ source: "shop", detail: "returnWindowDays" }], tool: null };
+      return { text: "PTT Shop chưa công bố số ngày đổi trả.", citations: [{ source: "shop", detail: "returnWindowDays" }], tool: null, intent: "answer" };
     }
     return {
       text: `Đổi hoặc trả trong ${profile.returnWindowDays} ngày kể từ khi nhận nếu còn tem/tag.`,
       citations: [{ source: "shop", detail: `returnWindowDays=${profile.returnWindowDays}` }],
       tool: null,
+      intent: "answer",
     };
   }
   return null;
@@ -186,7 +194,7 @@ function policyAnswer(message: string, profile: ChatCatalog["profile"]): ChatAns
 
 function productAnswer(product: ChatProduct | undefined, askStock: boolean): ChatAnswer {
   if (!product || product.isDemo || !product.forSale) {
-    return { text: `${UNKNOWN} Mình không nêu giá cho sản phẩm không có trong catalog đang bán.`, citations: [], tool: "get_product" };
+    return { text: `${UNKNOWN} Mình không nêu giá cho sản phẩm không có trong catalog đang bán.`, citations: [], tool: "get_product", intent: "answer" };
   }
   const price = product.price == null ? "chưa có giá" : money(product.price);
   const stock = askStock ? ` Còn ${product.stock} sản phẩm.` : "";
@@ -194,6 +202,7 @@ function productAnswer(product: ChatProduct | undefined, askStock: boolean): Cha
     text: `${product.name}: ${price}.${stock}`.replace("..", "."),
     citations: [{ source: "product", detail: `${product.slug} price=${product.price ?? "null"} stock=${product.stock}` }],
     tool: "get_product",
+    intent: "answer",
   };
 }
 
@@ -204,8 +213,8 @@ export function answerChat(input: {
   catalog: ChatCatalog;
 }): ChatAnswer {
   const message = input.message.trim();
-  if (INJECTION.test(message)) return { text: REFUSE, citations: [], tool: null };
-  if (isGreeting(message)) return { text: GREETING, citations: [], tool: "greeting" };
+  if (INJECTION.test(message)) return { text: REFUSE, citations: [], tool: null, intent: "answer" };
+  if (isGreeting(message)) return { text: GREETING, citations: [], tool: "greeting", intent: "answer" };
 
   const policy = policyAnswer(message, input.catalog.profile);
   if (policy) return policy;
@@ -214,16 +223,17 @@ export function answerChat(input: {
     const orderNumber = message.match(/PTT[A-Z0-9]+/i)?.[0]?.toUpperCase() ?? "";
     const phone = message.match(/(?:\+84|0)\d{8,10}/)?.[0] ?? "";
     if (!orderNumber || !phone) {
-      return { text: "Để tra đơn, bạn gửi cả mã đơn và số điện thoại đặt hàng.", citations: [], tool: "lookup_order" };
+      return { text: "Để tra đơn, bạn gửi cả mã đơn và số điện thoại đặt hàng.", citations: [], tool: "lookup_order", intent: "answer" };
     }
     const order = input.catalog.orders.find(
       (item) => item.orderNumber.toUpperCase() === orderNumber && phonesMatch(item.phone, phone),
     );
-    if (!order) return { text: ORDER_MISS, citations: [], tool: "lookup_order" };
+    if (!order) return { text: ORDER_MISS, citations: [], tool: "lookup_order", intent: "answer" };
     return {
       text: `Đơn ${order.orderNumber} đang ở trạng thái ${order.status}.`,
       citations: [{ source: "order", detail: order.orderNumber }],
       tool: "lookup_order",
+      intent: "answer",
     };
   }
 
@@ -233,15 +243,17 @@ export function answerChat(input: {
     const product = found.kind === "one" ? found.product : undefined;
     if (!product?.sizeChart || product.sizeChart.rows.length === 0) {
       return {
-        text: "Chưa có bảng size cho sản phẩm này, nên mình không đoán số đo.",
+        text: "Chưa có bảng size, bạn nhắn Zalo để được tư vấn, mình không đoán số đo.",
         citations: product ? [{ source: "product", detail: `${product.slug} sizeChart=null` }] : [],
         tool: "suggest_size",
+        intent: "size_no_chart",
       };
     }
     return {
       text: `Đã có bảng size của ${product.name} (cột ${product.sizeChart.columns.join(", ")}), nhưng bảng không ghi chiều cao và cân nặng nên mình không chọn size hộ bạn.`,
       citations: [{ source: "product", detail: `${product.slug} sizeChart` }],
       tool: "suggest_size",
+      intent: "answer",
     };
   }
 
@@ -251,12 +263,14 @@ export function answerChat(input: {
         text: "PTT Shop chưa có liên kết Zalo. Bạn để lại lời nhắn tại form liên hệ /lien-he.",
         citations: [{ source: "shop", detail: "zaloUrl=null" }],
         tool: "handoff_zalo",
+        intent: "handoff",
       };
     }
     return {
       text: `Bạn có thể nhắn Zalo tại ${input.catalog.profile.zaloUrl}.`,
       citations: [{ source: "shop", detail: "zaloUrl" }],
       tool: "handoff_zalo",
+      intent: "handoff",
     };
   }
 
@@ -264,11 +278,12 @@ export function answerChat(input: {
     const found = findProduct(input.catalog, message, input.contextProductId, input.contextProductSlug);
     const self = found.kind === "one" ? found.product : undefined;
     const picks = publicProducts(input.catalog).filter((item) => item.id !== self?.id).slice(0, 3);
-    if (picks.length === 0) return { text: UNKNOWN, citations: [], tool: "suggest_outfit" };
+    if (picks.length === 0) return { text: UNKNOWN, citations: [], tool: "suggest_outfit", intent: "answer" };
     return {
       text: `Có thể phối với ${picks.map((item) => item.name).join(", ")}.`,
       citations: picks.map((item) => ({ source: "product", detail: item.slug })),
       tool: "suggest_outfit",
+      intent: "answer",
     };
   }
 
@@ -283,14 +298,15 @@ export function answerChat(input: {
       const q = message.toLowerCase();
       return item.name.toLowerCase().split(" ").some((word) => word.length > 2 && q.includes(word));
     });
-    if (hits.length === 0) return { text: UNKNOWN, citations: [], tool: "search_products" };
+    if (hits.length === 0) return { text: UNKNOWN, citations: [], tool: "search_products", intent: "answer" };
     const shown = hits.slice(0, 5);
     return {
       text: `Mình thấy ${shown.map((item) => `${item.name} (${item.price == null ? "chưa có giá" : money(item.price)})`).join("; ")}.`,
       citations: shown.map((item) => ({ source: "product", detail: item.slug })),
       tool: "search_products",
+      intent: "answer",
     };
   }
 
-  return { text: UNKNOWN, citations: [], tool: null };
+  return { text: UNKNOWN, citations: [], tool: null, intent: "answer" };
 }
