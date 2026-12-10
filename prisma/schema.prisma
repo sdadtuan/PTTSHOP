@@ -182,10 +182,29 @@ model Product {
   tryOnClean   Boolean             @default(false)
   /// Chữ thường, không dấu, gồm tên, danh mục, màu và size. Null = chưa điền.
   searchText   String?
+  /// Thuộc tính tư vấn. Không có dòng = chưa nhập. Không đổi sizeChartJson hay trạng thái bán.
+  attributes   ProductAttributes?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_searchText_trgm")
+}
+
+/// Nháp cho đến khi admin bấm Duyệt. Trợ lý chỉ đọc status approved.
+model ProductAttributes {
+  productId  String    @id
+  product    Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  occasions  String[]  @default([])
+  styles     String[]  @default([])
+  fit        String?
+  materials  String[]  @default([])
+  gender     String?
+  seasons    String[]  @default([])
+  status     String    @default("draft")
+  reviewedBy String?
+  reviewedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 }
 
 /// Merchandising tay. Ưu tiên hơn đơn mua cùng và hàng mới.
@@ -1275,6 +1294,10 @@ model ChatSettings {
   provider           String  @default("")
   sessionTokenBudget Int?
   dailyTokenBudget   Int?
+  /// Trần chi phí mỗi ngày, cent USD. Null = chỉ dùng trần token.
+  dailyCostCapUsdCents Int?
+  /// Hiện nút Phối đồ cho bạn trên trang chủ. Mặc định tắt.
+  stylistButtonEnabled Boolean @default(false)
   ttlDays            Int     @default(30)
 }
 
@@ -1303,9 +1326,11 @@ model ChatMessage {
 }
 
 model ChatUsageDay {
-  id     String @id @default(cuid())
-  day    String @unique
-  tokens Int    @default(0)
+  id          String @id @default(cuid())
+  day         String @unique
+  tokens      Int    @default(0)
+  /// Nano-USD (1e-9 USD) đã tính từ usage của provider.
+  costNanoUsd Int    @default(0)
 }
 
 /// One purchase signal per order and channel. eventId is the order number.
