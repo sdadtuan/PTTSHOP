@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { handleApiError, jsonError, jsonOk } from "@/lib/api";
 import { answerChat, maskChatText, widgetVisible, type ChatProduct } from "@/lib/chat/answer";
+import { extractOrderNumber } from "@/lib/chat/order-intent";
 import { chatUsageDay } from "@/lib/chat/day";
 import { composeChatReply, DAY_TOKEN_CAP_TEXT, SESSION_TOKEN_CAP_TEXT } from "@/lib/chat/compose";
 import { providerReady } from "@/lib/chat/llm";
@@ -85,7 +86,7 @@ export async function POST(req: Request) {
       sizeChart: chartOf(product.sizeChartJson),
       advisory: advisoryForChat(product.attributes),
     }));
-    const orderNumber = body.message.match(/PTT[A-Z0-9]+/i)?.[0];
+    const orderNumber = extractOrderNumber(body.message);
     const phone = body.message.match(/(?:\+84|0)\d{8,10}/)?.[0];
     const found = orderNumber
       ? await prisma.order.findUnique({ where: { orderNumber: orderNumber.toUpperCase() }, select: { orderNumber: true, customerPhone: true, status: true } })
