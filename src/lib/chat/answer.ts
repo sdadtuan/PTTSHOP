@@ -1,3 +1,4 @@
+import { extractOrderNumber, isOrderQuery } from "@/lib/chat/order-intent";
 import { maskEmail, maskPhone } from "@/lib/notify/policy";
 import { phonesMatch } from "@/lib/phone";
 import type { ShopProfile } from "@/lib/shop/profile";
@@ -220,8 +221,8 @@ export function answerChat(input: {
   const policy = policyAnswer(message, input.catalog.profile);
   if (policy) return policy;
 
-  if (/đơn|tra cứu|mã đơn|PTT/i.test(message)) {
-    const orderNumber = message.match(/PTT[A-Z0-9]+/i)?.[0]?.toUpperCase() ?? "";
+  if (isOrderQuery(message)) {
+    const orderNumber = extractOrderNumber(message) ?? "";
     const phone = message.match(/(?:\+84|0)\d{8,10}/)?.[0] ?? "";
     if (!orderNumber || !phone) {
       return { text: "Để tra đơn, bạn gửi cả mã đơn và số điện thoại đặt hàng.", citations: [], tool: "lookup_order", intent: "answer" };

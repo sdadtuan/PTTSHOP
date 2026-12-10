@@ -2,6 +2,7 @@
 
 import { useShopProfile } from "@/components/cms/shop-profile-context";
 import { useSiteBrand } from "@/components/cms/site-brand-context";
+import { isOrderQuery } from "@/lib/chat/order-intent";
 import { productSlugFromPath } from "@/lib/chat/path";
 import {
   CHAT_GREETING,
@@ -198,7 +199,7 @@ export function ChatWidget() {
         });
         return;
       }
-      const leaveStylist = data.intent === "handoff" || /đơn|tra cứu|mã đơn|PTT/i.test(text) || /zalo|gặp người|nhân viên/i.test(text);
+      const leaveStylist = data.intent === "handoff" || isOrderQuery(text) || /zalo|gặp người|nhân viên/i.test(text);
       save({
         ...latest,
         retry: null,

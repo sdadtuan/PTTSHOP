@@ -260,6 +260,31 @@ describe("hộp thoại trợ lý", () => {
     expect(calls.at(-1)?.body?.stylist).toBe(true);
   });
 
+  it("câu có chữ đơn không tắt cờ phối đồ, tra đơn thì tắt", async () => {
+    await render();
+    await act(async () => {
+      requestOpenChat({ kind: "stylist-intro" });
+    });
+    const field = document.querySelector("textarea") as HTMLTextAreaElement;
+    const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+    async function send(message: string) {
+      await act(async () => {
+        proto?.set?.call(field, message);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+    }
+    await send("áo đơn giản đi làm");
+    expect(calls.at(-1)?.body?.stylist).toBe(true);
+    expect(parseChatStored(sessionStorage.getItem(CHAT_STORAGE_KEY) || "").stylistPending).toBe(true);
+    await send("đi làm, 500k");
+    expect(calls.at(-1)?.body?.stylist).toBe(true);
+    await send("Tra đơn PTT1 số 0901234567");
+    expect(parseChatStored(sessionStorage.getItem(CHAT_STORAGE_KEY) || "").stylistPending).toBe(false);
+  });
+
   it("429 hiện bong bóng lỗi và thử lại", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 429, json: async () => ({ error: "Hôm nay trợ lý đã hết lượt." }) })));
     await render();
