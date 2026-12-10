@@ -15,12 +15,16 @@ import {
   chatStoreSnapshot,
   chatStoreSubscribe,
   formatChatTime,
+  CHAT_OPEN_EVENT,
+  notifyChatPanel,
   handoffLine,
+  STYLIST_INTRO_LINE,
   parseChatStored,
   priceChipMessage,
   readChatIntent,
   splitChatText,
   writeChatStore,
+  type ChatOpenDetail,
   type ChatStored,
   type ChatTurn,
 } from "@/lib/chat/widget-ui";
@@ -111,6 +115,41 @@ export function ChatWidget() {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [stored.turns.length, busy, open]);
 
+  useEffect(() => {
+    notifyChatPanel(open);
+    return () => notifyChatPanel(false);
+  }, [open]);
+
+  const openRef = useRef(open);
+  const openPanelRef = useRef(openPanel);
+
+  useEffect(() => {
+    openRef.current = open;
+    openPanelRef.current = openPanel;
+  });
+
+  useEffect(() => {
+    function onOpen(event: Event) {
+      const detail = (event as CustomEvent<ChatOpenDetail>).detail;
+      if (detail?.kind === "stylist-intro") {
+        const current = parseChatStored(chatStoreSnapshot());
+        const hasIntro = current.turns.some((turn) => turn.role === "assistant" && turn.text === STYLIST_INTRO_LINE);
+        writeChatStore({
+          ...current,
+          opened: true,
+          stylistPending: true,
+          startedAt: current.startedAt || nowIso(),
+          turns: hasIntro ? current.turns : [...current.turns, { role: "assistant", text: STYLIST_INTRO_LINE, intent: "answer", at: nowIso() }],
+        });
+        setOpen(true);
+        return;
+      }
+      if (!openRef.current) openPanelRef.current();
+    }
+    window.addEventListener(CHAT_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(CHAT_OPEN_EVENT, onOpen);
+  }, []);
+
   if (pathname.startsWith("/admin")) return null;
 
   function save(next: ChatStored) {
@@ -145,6 +184,7 @@ export function ChatWidget() {
         body: JSON.stringify({
           ...(current.sessionId ? { sessionId: current.sessionId } : {}),
           message: text,
+          ...(current.stylistPending ? { stylist: true } : {}),
           ...(productSlug ? { contextProductSlug: productSlug } : {}),
         }),
       });
@@ -158,9 +198,11 @@ export function ChatWidget() {
         });
         return;
       }
+      const leaveStylist = data.intent === "handoff" || /đơn|tra cứu|mã đơn|PTT/i.test(text) || /zalo|gặp người|nhân viên/i.test(text);
       save({
         ...latest,
         retry: null,
+        stylistPending: leaveStylist ? false : latest.stylistPending,
         sessionId: data.sessionId || latest.sessionId,
         turns: [...latest.turns.filter((turn) => turn.role !== "error"), { role: "assistant", text: data.text || "", intent: readChatIntent(data.intent), at: nowIso() }],
       });

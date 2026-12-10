@@ -210,6 +210,7 @@ export function answerChat(input: {
   message: string;
   contextProductId?: string | null;
   contextProductSlug?: string | null;
+  stylist?: boolean;
   catalog: ChatCatalog;
 }): ChatAnswer {
   const message = input.message.trim();
@@ -274,7 +275,7 @@ export function answerChat(input: {
     };
   }
 
-  if (/phối|outfit|mặc cùng/i.test(message)) {
+  if (input.stylist === true || /phối|outfit|mặc cùng/i.test(message)) {
     const found = findProduct(input.catalog, message, input.contextProductId, input.contextProductSlug);
     const self = found.kind === "one" ? found.product : undefined;
     const picks = publicProducts(input.catalog).filter((item) => item.id !== self?.id).slice(0, 3);

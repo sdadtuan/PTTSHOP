@@ -15,6 +15,7 @@ const bodySchema = z.object({
   sessionId: z.string().min(8).max(80).nullish(),
   message: z.string().trim().min(1).max(500),
   contextProductSlug: z.string().trim().max(120).nullish(),
+  stylist: z.boolean().optional(),
 });
 
 function chartOf(raw: string | null) {
@@ -97,6 +98,7 @@ export async function POST(req: Request) {
     const answer = answerChat({
       message: body.message,
       contextProductSlug: contextProduct?.slug ?? null,
+      stylist: body.stylist === true,
       catalog: { products: mapped, orders, profile },
     });
     const ttlDays = settings?.ttlDays && settings.ttlDays > 0 ? settings.ttlDays : 30;

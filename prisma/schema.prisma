@@ -1296,6 +1296,8 @@ model ChatSettings {
   dailyTokenBudget   Int?
   /// Trần chi phí mỗi ngày, cent USD. Null = chỉ dùng trần token.
   dailyCostCapUsdCents Int?
+  /// Hiện nút Phối đồ cho bạn trên trang chủ. Mặc định tắt.
+  stylistButtonEnabled Boolean @default(false)
   ttlDays            Int     @default(30)
 }
 

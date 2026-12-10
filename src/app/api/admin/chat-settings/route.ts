@@ -3,16 +3,18 @@ import { handleApiError, jsonOk } from "@/lib/api";
 import { enforceAdmin } from "@/lib/rbac-access";
 import { CHAT_PROVIDERS } from "@/lib/chat/answer";
 import { providerReady } from "@/lib/chat/llm";
+import { stylistButtonField, stylistButtonPatch } from "@/lib/chat/stylist-settings";
 import { prisma } from "@/lib/prisma";
 
 const providers = ["", "mock", "openai", "gemini", "anthropic"] as const;
 
-const bodySchema = z.object({
+export const chatSettingsBodySchema = z.object({
   enabled: z.boolean(),
   provider: z.enum(providers),
   sessionTokenBudget: z.number().int().positive().nullable().optional(),
   dailyTokenBudget: z.number().int().positive().nullable().optional(),
   dailyCostCapUsdCents: z.number().int().positive().max(1_000_000).nullable().optional(),
+  stylistButtonEnabled: stylistButtonField,
 });
 
 export async function GET(req: Request) {
@@ -26,6 +28,7 @@ export async function GET(req: Request) {
       sessionTokenBudget: row?.sessionTokenBudget ?? null,
       dailyTokenBudget: row?.dailyTokenBudget ?? null,
       dailyCostCapUsdCents: row?.dailyCostCapUsdCents ?? null,
+      stylistButtonEnabled: row?.stylistButtonEnabled === true,
       keys: {
         openai: providerReady("openai"),
         gemini: providerReady("gemini"),
@@ -40,26 +43,26 @@ export async function GET(req: Request) {
 export async function PUT(req: Request) {
   try {
     await enforceAdmin(req);
-    const body = bodySchema.parse(await req.json());
+    const body = chatSettingsBodySchema.parse(await req.json());
+    const fields = {
+      enabled: body.enabled,
+      provider: body.provider,
+      sessionTokenBudget: body.sessionTokenBudget ?? null,
+      dailyTokenBudget: body.dailyTokenBudget ?? null,
+      dailyCostCapUsdCents: body.dailyCostCapUsdCents ?? null,
+      ...stylistButtonPatch(body.stylistButtonEnabled),
+    };
     const row = await prisma.chatSettings.upsert({
       where: { id: "default" },
-      create: {
-        id: "default",
-        enabled: body.enabled,
-        provider: body.provider,
-        sessionTokenBudget: body.sessionTokenBudget ?? null,
-        dailyTokenBudget: body.dailyTokenBudget ?? null,
-        dailyCostCapUsdCents: body.dailyCostCapUsdCents ?? null,
-      },
-      update: {
-        enabled: body.enabled,
-        provider: body.provider,
-        sessionTokenBudget: body.sessionTokenBudget ?? null,
-        dailyTokenBudget: body.dailyTokenBudget ?? null,
-        dailyCostCapUsdCents: body.dailyCostCapUsdCents ?? null,
-      },
+      create: { id: "default", ...fields },
+      update: fields,
     });
-    return jsonOk({ enabled: row.enabled, provider: row.provider, dailyCostCapUsdCents: row.dailyCostCapUsdCents });
+    return jsonOk({
+      enabled: row.enabled,
+      provider: row.provider,
+      dailyCostCapUsdCents: row.dailyCostCapUsdCents,
+      stylistButtonEnabled: row.stylistButtonEnabled === true,
+    });
   } catch (err) {
     return handleApiError(err);
   }

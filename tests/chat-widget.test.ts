@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShopProfileProvider } from "@/components/cms/shop-profile-context";
 import { ChatWidget } from "@/components/chat/chat-widget";
-import { CHAT_GREETING, CHAT_STORAGE_KEY, ORDER_DRAFT, SIZE_CHIP_MESSAGE, SIZE_LEFT_MESSAGE, STAFF_CHIP_MESSAGE, handoffLine, priceChipMessage, splitChatText, writeChatStore } from "@/lib/chat/widget-ui";
+import { CHAT_GREETING, CHAT_STORAGE_KEY, ORDER_DRAFT, SIZE_CHIP_MESSAGE, SIZE_LEFT_MESSAGE, STAFF_CHIP_MESSAGE, handoffLine, parseChatStored, priceChipMessage, requestOpenChat, splitChatText, writeChatStore } from "@/lib/chat/widget-ui";
 import type { ShopProfile } from "@/lib/shop/profile";
 
 const nav = vi.hoisted(() => ({ pathname: "/" }));
@@ -34,7 +34,7 @@ function click(element: Element) {
 describe("hộp thoại trợ lý", () => {
   let root: Root;
   let host: HTMLDivElement;
-  const calls: { url: string; method: string; body: { message?: string; sessionId?: string; contextProductSlug?: string } | null }[] = [];
+  const calls: { url: string; method: string; body: { message?: string; sessionId?: string; contextProductSlug?: string; stylist?: boolean } | null }[] = [];
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -236,6 +236,28 @@ describe("hộp thoại trợ lý", () => {
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
     expect(calls[0]?.body?.message).toBe("Giá áo");
+    expect(calls[0]?.body?.stylist).toBeUndefined();
+  });
+
+  it("sau intro lượt gửi kèm stylist và cờ sống qua parse", async () => {
+    await render();
+    await act(async () => {
+      requestOpenChat({ kind: "stylist-intro" });
+    });
+    const pending = parseChatStored(sessionStorage.getItem(CHAT_STORAGE_KEY) || "");
+    expect(pending.stylistPending).toBe(true);
+    expect(parseChatStored(JSON.stringify(pending)).stylistPending).toBe(true);
+    const field = document.querySelector("textarea") as HTMLTextAreaElement;
+    const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+    await act(async () => {
+      proto?.set?.call(field, "đi làm, 500k");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(calls.at(-1)?.body?.message).toBe("đi làm, 500k");
+    expect(calls.at(-1)?.body?.stylist).toBe(true);
   });
 
   it("429 hiện bong bóng lỗi và thử lại", async () => {
@@ -263,6 +285,37 @@ describe("hộp thoại trợ lý", () => {
     expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).toBeNull();
     expect(document.querySelector("[data-testid='chat-greeting']")?.textContent).toBe(CHAT_GREETING);
     expect(calls.some((call) => call.method === "DELETE" && call.body?.sessionId === "sess-1")).toBe(true);
+  });
+
+  it("sự kiện intro mở panel, một lượt trợ lý, không gửi tin khách", async () => {
+    writeChatStore({
+      sessionId: "sess-1",
+      turns: [{ role: "user", text: "Giá áo", at: "2026-12-07T00:00:00.000Z" }],
+      opened: false,
+      retry: null,
+      startedAt: "2026-12-07T00:00:00.000Z",
+    });
+    await render();
+    await act(async () => {
+      requestOpenChat({ kind: "stylist-intro" });
+    });
+    expect(document.querySelector("[role='dialog']")).not.toBeNull();
+    expect(document.body.textContent).toContain("Giá áo");
+    expect(calls).toHaveLength(0);
+    const stored = parseChatStored(sessionStorage.getItem(CHAT_STORAGE_KEY) || "");
+    expect(stored.turns.filter((turn) => turn.text === "Bạn Cần Tư Vấn Phối Đồ Như Thế Nào?")).toHaveLength(1);
+    expect(stored.stylistPending).toBe(true);
+    await act(async () => {
+      requestOpenChat({ kind: "stylist-intro" });
+    });
+    expect(parseChatStored(sessionStorage.getItem(CHAT_STORAGE_KEY) || "").turns.filter((turn) => turn.text === "Bạn Cần Tư Vấn Phối Đồ Như Thế Nào?")).toHaveLength(1);
+    writeChatStore(null);
+    await act(async () => {
+      requestOpenChat({ kind: "stylist-intro" });
+    });
+    const restored = parseChatStored(sessionStorage.getItem(CHAT_STORAGE_KEY) || "");
+    expect(restored.turns.filter((turn) => turn.role === "assistant" && turn.text === "Bạn Cần Tư Vấn Phối Đồ Như Thế Nào?")).toHaveLength(1);
+    expect(restored.turns.some((turn) => turn.role === "user")).toBe(false);
   });
 
   it("trang admin không hiện widget", async () => {
