@@ -285,6 +285,23 @@ describe("hộp thoại trợ lý", () => {
     expect(parseChatStored(sessionStorage.getItem(CHAT_STORAGE_KEY) || "").stylistPending).toBe(false);
   });
 
+  it("hỏi đơn đã giao chưa thì tắt cờ phối đồ", async () => {
+    await render();
+    await act(async () => {
+      requestOpenChat({ kind: "stylist-intro" });
+    });
+    const field = document.querySelector("textarea") as HTMLTextAreaElement;
+    const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+    await act(async () => {
+      proto?.set?.call(field, "đơn đã giao chưa");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(parseChatStored(sessionStorage.getItem(CHAT_STORAGE_KEY) || "").stylistPending).toBe(false);
+  });
+
   it("429 hiện bong bóng lỗi và thử lại", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 429, json: async () => ({ error: "Hôm nay trợ lý đã hết lượt." }) })));
     await render();

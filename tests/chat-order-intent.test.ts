@@ -39,8 +39,26 @@ describe("nhận câu tra đơn", () => {
       "mã đơn của mình là gì",
       "đơn của mình giao chưa",
       "tra cứu đơn",
+      "kiểm tra đơn",
+      "theo dõi đơn giúp mình",
+      "Theo dõi đơn PTT1",
+      "đơn đã giao chưa vậy shop",
+      "đơn giao chưa",
     ]) {
       expect(isOrderQuery(message), message).toBe(true);
+      expect(isOrderQuery(message.normalize("NFD")), `${message} NFD`).toBe(true);
+    }
+  });
+
+  it("không nhận câu gần nghĩa thành tra đơn", () => {
+    for (const message of [
+      "áo đơn giản đi làm",
+      "đầm màu đơn sắc",
+      "PTT Shop có áo gì",
+      "theo dõi shop trên Facebook",
+      "đơn giản giao nhanh không",
+    ]) {
+      expect(isOrderQuery(message), message).toBe(false);
     }
   });
 
@@ -56,5 +74,9 @@ describe("nhận câu tra đơn", () => {
 
   it("PTT Shop không đi vào lookup_order", () => {
     expect(answerChat({ message: "PTT Shop có áo gì", catalog }).tool).not.toBe("lookup_order");
+  });
+
+  it("hỏi đơn đã giao chưa thì đi lookup_order dù đang chờ phối đồ", () => {
+    expect(answerChat({ message: "đơn đã giao chưa", stylist: true, catalog }).tool).toBe("lookup_order");
   });
 });

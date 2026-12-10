@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const calls = vi.hoisted(() => ({ order: 0 }));
+const calls = vi.hoisted(() => ({ orders: [] as { orderNumber?: string }[] }));
 
 vi.mock("next/server", () => ({
   NextResponse: {
@@ -27,8 +27,8 @@ vi.mock("@/lib/prisma", () => ({
     },
     product: { findMany: async () => [] },
     order: {
-      findUnique: async () => {
-        calls.order += 1;
+      findUnique: async (args: { where?: { orderNumber?: string } }) => {
+        calls.orders.push(args?.where ?? {});
         return null;
       },
     },
@@ -57,13 +57,18 @@ function post(message: string) {
 
 describe("route chat chỉ tra đơn khi có mã", () => {
   beforeEach(() => {
-    calls.order = 0;
+    calls.orders.length = 0;
   });
 
   it("PTT Shop không gọi prisma.order.findUnique", async () => {
     await post("PTT Shop có áo gì");
-    expect(calls.order).toBe(0);
+    expect(calls.orders).toHaveLength(0);
     await post("PTTSHOP");
-    expect(calls.order).toBe(0);
+    expect(calls.orders).toHaveLength(0);
+  });
+
+  it("mã PTT123 gọi findUnique đúng một lần", async () => {
+    await post("Tra đơn PTT123 số 0901234567");
+    expect(calls.orders).toEqual([{ orderNumber: "PTT123" }]);
   });
 });
