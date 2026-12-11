@@ -20,11 +20,21 @@ rollback_hint() {
     echo "  sudo systemctl restart pttshop"
   fi
   if [ -n "${BACKUP}" ]; then
-    echo "Cơ sở dữ liệu về bản sao lưu vừa tạo:"
-    echo "  sudo systemctl stop pttshop"
-    echo "  sudo cp ${BACKUP} ${DB_PATH}"
-    echo "  sudo chown ${SERVICE_USER:-deploy}:${SERVICE_USER:-deploy} ${DB_PATH}"
-    echo "  sudo systemctl start pttshop"
+    case "${BACKUP}" in
+      *.dump)
+        echo "Cơ sở dữ liệu Postgres về bản sao lưu vừa tạo (script không tự chạy):"
+        echo "  sudo systemctl stop pttshop"
+        echo "  pg_restore --clean --if-exists --no-owner --dbname \"\$DATABASE_URL\" ${BACKUP}"
+        echo "  sudo systemctl start pttshop"
+        ;;
+      *)
+        echo "Cơ sở dữ liệu về bản sao lưu vừa tạo:"
+        echo "  sudo systemctl stop pttshop"
+        echo "  sudo cp ${BACKUP} ${DB_PATH}"
+        echo "  sudo chown ${SERVICE_USER:-deploy}:${SERVICE_USER:-deploy} ${DB_PATH}"
+        echo "  sudo systemctl start pttshop"
+        ;;
+    esac
   fi
 }
 
@@ -85,21 +95,50 @@ if [ -z "$SERVICE_USER" ] || [ "$SERVICE_USER" = "root" ]; then
   die "Không xác định được user dịch vụ pttshop (systemctl show pttshop -p User)."
 fi
 
-if ! command -v sqlite3 >/dev/null 2>&1; then
-  die "Thiếu sqlite3. Cài bằng: sudo apt-get install -y sqlite3"
-fi
-
 PREV_SHA="$("${GIT[@]}" rev-parse HEAD)"
 install -d -m 700 "$BACKUP_DIR"
 TS="$(date +%Y%m%d-%H%M%S)"
-BACKUP="${BACKUP_DIR}/prod-${TS}.db"
-sqlite3 "$DB_PATH" ".backup '${BACKUP}'"
-INTEGRITY="$(sqlite3 "$BACKUP" "PRAGMA integrity_check;")"
-if [ "$INTEGRITY" != "ok" ]; then
-  die "integrity_check của bản sao lưu không phải ok. Dừng trước khi đổi mã."
+db_kind="$(
+  set +x
+  set -a
+  # shellcheck disable=SC1091
+  [ ! -f .env ] || . ./.env
+  set +a
+  case "${DATABASE_URL:-}" in
+    postgres://*|postgresql://*) printf postgres ;;
+    *) printf other ;;
+  esac
+)"
+if [ "$db_kind" = "postgres" ]; then
+  if ! command -v pg_dump >/dev/null 2>&1 || ! command -v pg_restore >/dev/null 2>&1; then
+    die "Thiếu pg_dump hoặc pg_restore."
+  fi
+  BACKUP="${BACKUP_DIR}/pg-${TS}.dump"
+  (
+    set +x
+    set -a
+    # shellcheck disable=SC1091
+    [ ! -f .env ] || . ./.env
+    set +a
+    pg_dump --format=custom --no-owner -f "$BACKUP" "$DATABASE_URL"
+  )
+  if ! pg_restore -l "$BACKUP" >/dev/null; then
+    die "pg_restore -l không đọc được bản sao lưu. Dừng trước khi đổi mã."
+  fi
+  echo "Đã sao lưu ${BACKUP} (pg_restore -l đọc được)."
+else
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    die "Thiếu sqlite3. Cài bằng: sudo apt-get install -y sqlite3"
+  fi
+  BACKUP="${BACKUP_DIR}/prod-${TS}.db"
+  sqlite3 "$DB_PATH" ".backup '${BACKUP}'"
+  INTEGRITY="$(sqlite3 "$BACKUP" "PRAGMA integrity_check;")"
+  if [ "$INTEGRITY" != "ok" ]; then
+    die "integrity_check của bản sao lưu không phải ok. Dừng trước khi đổi mã."
+  fi
+  sha256sum "$BACKUP" | tee "${BACKUP}.sha256" >/dev/null
+  echo "Đã sao lưu ${BACKUP} (integrity_check=ok)."
 fi
-sha256sum "$BACKUP" | tee "${BACKUP}.sha256" >/dev/null
-echo "Đã sao lưu ${BACKUP} (integrity_check=ok)."
 
 "${GIT[@]}" fetch origin "+refs/heads/${DEPLOY_BRANCH}:refs/remotes/origin/${DEPLOY_BRANCH}"
 remote_sha="$("${GIT[@]}" rev-parse "origin/${DEPLOY_BRANCH}")"
@@ -127,10 +166,15 @@ if [ ! -d "$APP_DIR/prisma/migrations" ] || [ -z "$(find "$APP_DIR/prisma/migrat
   die "Repo không có migrations, cần anh quyết định"
 fi
 
-baseline_count="$(sqlite3 -readonly "$DB_PATH" "SELECT COUNT(*) FROM _prisma_migrations WHERE migration_name = '0_init';" 2>/dev/null || true)"
-if [ -z "$baseline_count" ] || [ "$baseline_count" = "0" ]; then
-  die "Chưa baseline. Chạy một lần: cd /var/www/pttshop && sudo -u ${SERVICE_USER} npx prisma migrate resolve --applied 0_init, rồi chạy lại script."
+baseline_code=0
+baseline_out="$(sudo -u "$SERVICE_USER" bash -lc 'cd /var/www/pttshop && set +x && set -a && { [ ! -f .env ] || . ./.env; } && set +a && npx prisma migrate status' 2>&1)" || baseline_code=$?
+if printf '%s\n' "$baseline_out" | grep -E -q 'have failed|not found locally|P1001|P3009|P3018'; then
+  die "prisma migrate status báo migration lỗi hoặc lịch sử lệch. Dừng trước khi migrate."
 fi
+if [ "$baseline_code" -ne 0 ] && ! printf '%s\n' "$baseline_out" | grep -q 'have not yet been applied'; then
+  die "prisma migrate status không xác nhận được baseline. Dừng trước khi migrate."
+fi
+echo "prisma migrate status chấp nhận lịch sử migration."
 
 sudo -u "$SERVICE_USER" bash -lc 'cd /var/www/pttshop && set +x && set -a && { [ ! -f .env ] || . ./.env; } && set +x && set +a && npx prisma migrate deploy'
 sudo -u "$SERVICE_USER" npm run build
