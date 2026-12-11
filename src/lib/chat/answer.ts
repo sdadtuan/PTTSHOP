@@ -2,6 +2,7 @@ import { extractOrderNumber, isOrderQuery } from "@/lib/chat/order-intent";
 import { maskEmail, maskPhone } from "@/lib/notify/policy";
 import { phonesMatch } from "@/lib/phone";
 import type { ShopProfile } from "@/lib/shop/profile";
+import { consultReply, readConsultProfile, type ConsultCard, type ConsultProduct, type ConsultProfile } from "@/lib/chat/consult";
 
 export const SAFETY_SESSION_TOKENS = 4000;
 export const SAFETY_DAY_TOKENS = 20000;
@@ -19,6 +20,9 @@ export type ChatProduct = {
   sizeChart: ChatSizeChart | null;
   /** Nhãn đã duyệt. Nháp không được đưa vào. */
   advisory?: string[];
+  imageUrl?: string | null;
+  variants?: ConsultProduct["variants"];
+  advisoryDetail?: ConsultProduct["advisoryDetail"];
 };
 
 export type ChatOrder = {
@@ -35,13 +39,17 @@ export type ChatCatalog = {
 
 export type Citation = { source: string; detail: string };
 
-export type ChatIntent = "handoff" | "size_no_chart" | "answer";
+export type ChatIntent = "handoff" | "size_no_chart" | "answer" | "consult_ask" | "consult_recommend" | "consult_none" | "consult_price";
 
 export type ChatAnswer = {
   text: string;
   citations: Citation[];
   tool: string | null;
   intent: ChatIntent;
+  chips?: string[];
+  cards?: ConsultCard[];
+  profile?: ConsultProfile;
+  stage?: "explore" | "recommend";
 };
 
 const REFUSE =
@@ -213,6 +221,9 @@ export function answerChat(input: {
   contextProductSlug?: string | null;
   stylist?: boolean;
   catalog: ChatCatalog;
+  consultEnabled?: boolean;
+  consultProfile?: unknown;
+  consultStage?: string;
 }): ChatAnswer {
   const message = input.message.trim();
   if (INJECTION.test(message)) return { text: REFUSE, citations: [], tool: null, intent: "answer" };
@@ -287,6 +298,27 @@ export function answerChat(input: {
       tool: "suggest_outfit",
       intent: "answer",
     };
+  }
+
+  if (input.consultEnabled) {
+    const consult = consultReply({
+      message,
+      profile: readConsultProfile(input.consultProfile),
+      catalog: input.catalog.products,
+      freeShipThreshold: input.catalog.profile.freeShipThreshold,
+    });
+    if (consult) {
+      return {
+        text: consult.text,
+        citations: consult.citations,
+        tool: "consult",
+        intent: consult.intent,
+        chips: consult.chips,
+        cards: consult.cards,
+        profile: consult.profile,
+        stage: consult.stage,
+      };
+    }
   }
 
   if (/giá|bao nhiêu|tồn|còn hàng|còn không/i.test(message)) {

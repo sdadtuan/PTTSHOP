@@ -60,10 +60,10 @@ describe("hộp thoại trợ lý", () => {
     writeChatStore(null);
   });
 
-  async function render(zaloUrl: string | null = null) {
+  async function render(zaloUrl: string | null = null, consultEnabled = false) {
     const Provider = ShopProfileProvider as (props: { value: ShopProfile }) => ReactElement;
     await act(async () => {
-      root.render(createElement(Provider, { value: { ...profile, zaloUrl } }, createElement(ChatWidget)));
+      root.render(createElement(Provider, { value: { ...profile, zaloUrl } }, createElement(ChatWidget, { consultEnabled })));
     });
   }
 
@@ -206,6 +206,39 @@ describe("hộp thoại trợ lý", () => {
     expect(document.body.textContent).toContain(sentence);
     expect(document.body.textContent).not.toContain(handoffLine(true));
     expect([...document.querySelectorAll("a")].some((anchor) => anchor.textContent === "Nhắn Zalo")).toBe(false);
+  });
+
+  it("thẻ gợi ý và chip lấy từ dữ liệu có cấu trúc", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        sessionId: "sess-card",
+        text: "Mình thấy 1 mẫu đang bán khớp nhu cầu.",
+        intent: "consult_recommend",
+        chips: ["Đắt quá"],
+        cards: [{
+          slug: "ao-thun-di-choi",
+          name: "Áo thun đi chơi",
+          price: 250000,
+          imageUrl: null,
+          sizes: ["M"],
+          href: "/san-pham/ao-thun-di-choi",
+          reason: "đi chơi, basic, Cotton",
+        }],
+        citations: [],
+      }),
+    })));
+    await render(null, true);
+    click(document.querySelector("[aria-label='Mở trợ lý']")!);
+    await act(async () => {});
+    click([...document.querySelectorAll("button")].find((button) => button.textContent === "Tư vấn giúp mình")!);
+    await act(async () => {});
+    expect(document.body.textContent).toContain("Áo thun đi chơi");
+    expect(document.body.textContent?.replace(/\D/g, "")).toContain("250000");
+    expect(document.body.textContent).toContain("Còn size M");
+    expect(document.body.textContent).toContain("đi chơi, basic, Cotton");
+    expect(document.querySelector("a[href='/san-pham/ao-thun-di-choi']")).toBeTruthy();
+    expect([...document.querySelectorAll("button")].some((button) => button.textContent === "Đắt quá")).toBe(true);
   });
 
   it("tra đơn chỉ điền ô nhập", async () => {

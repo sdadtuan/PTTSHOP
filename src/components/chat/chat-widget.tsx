@@ -21,6 +21,8 @@ import {
   handoffLine,
   STYLIST_INTRO_LINE,
   parseChatStored,
+  readChatCards,
+  readChatChips,
   priceChipMessage,
   readChatIntent,
   splitChatText,
@@ -77,7 +79,7 @@ function ChatText({ text }: { text: string }) {
   );
 }
 
-export function ChatWidget() {
+export function ChatWidget({ consultEnabled = false }: { consultEnabled?: boolean }) {
   const pathname = usePathname() || "";
   const productSlug = productSlugFromPath(pathname);
   const shop = useShopProfile();
@@ -205,7 +207,14 @@ export function ChatWidget() {
         retry: null,
         stylistPending: leaveStylist ? false : latest.stylistPending,
         sessionId: data.sessionId || latest.sessionId,
-        turns: [...latest.turns.filter((turn) => turn.role !== "error"), { role: "assistant", text: data.text || "", intent: readChatIntent(data.intent), at: nowIso() }],
+        turns: [...latest.turns.filter((turn) => turn.role !== "error"), {
+          role: "assistant",
+          text: data.text || "",
+          intent: readChatIntent(data.intent),
+          chips: readChatChips(data.chips),
+          cards: readChatCards(data.cards),
+          at: nowIso(),
+        }],
       });
     } catch {
       const latest = parseChatStored(chatStoreSnapshot());
@@ -303,6 +312,7 @@ export function ChatWidget() {
                   <Chip label="Hỏi giá" onClick={() => void send(priceChipMessage(false), true)} />
                 )}
                 <Chip label="Tư vấn size" onClick={() => void send(SIZE_CHIP_MESSAGE, true)} />
+                {consultEnabled ? <Chip label="Tư vấn giúp mình" onClick={() => void send("Tư vấn giúp mình", true)} /> : null}
                 {productSlug ? null : (
                   <Chip
                     label="Tra đơn"
@@ -325,7 +335,7 @@ export function ChatWidget() {
                     </button>
                   </div>
                 ) : turn.role === "assistant" ? (
-                  <AssistantText text={turn.text} intent={turn.intent} zaloHref={zaloHref} />
+                  <AssistantText text={turn.text} intent={turn.intent} chips={turn.chips} cards={turn.cards} zaloHref={zaloHref} onChip={(label) => void send(label, true)} />
                 ) : (
                   <p><ChatText text={turn.text} /></p>
                 )}
@@ -412,7 +422,14 @@ function Chip({ label, onClick }: { label: string; onClick: () => void }) {
   );
 }
 
-function AssistantText({ text, intent, zaloHref }: { text: string; intent?: string; zaloHref: string }) {
+function AssistantText({ text, intent, chips, cards, zaloHref, onChip }: {
+  text: string;
+  intent?: string;
+  chips?: string[];
+  cards?: { name: string; price: number; imageUrl: string | null; sizes: string[]; href: string; reason: string }[];
+  zaloHref: string;
+  onChip: (label: string) => void;
+}) {
   if (intent === "handoff") {
     return (
       <div>
@@ -438,6 +455,24 @@ function AssistantText({ text, intent, zaloHref }: { text: string; intent?: stri
           <a href={zaloHref} target="_blank" rel="noopener noreferrer" className="rounded-full bg-[var(--accent-ink)] px-3 py-1 text-xs font-semibold text-white">
             Nhắn Zalo
           </a>
+        </div>
+      ) : null}
+      {cards && cards.length > 0 ? (
+        <div className="mt-2 space-y-2">
+          {cards.map((card) => (
+            <a key={card.href} href={card.href} className="block rounded-xl border border-neutral-200 bg-white p-2 text-neutral-950">
+              {card.imageUrl ? <img src={card.imageUrl} alt="" className="mb-2 h-24 w-full rounded-lg object-cover" /> : null}
+              <span className="block text-sm font-semibold">{card.name}</span>
+              <span className="block text-sm">{card.price.toLocaleString("vi-VN")}đ</span>
+              {card.sizes.length > 0 ? <span className="block text-xs text-neutral-600">Còn size {card.sizes.join(", ")}</span> : null}
+              {card.reason ? <span className="block text-xs text-neutral-600">{card.reason}</span> : null}
+            </a>
+          ))}
+        </div>
+      ) : null}
+      {chips && chips.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {chips.map((label) => <Chip key={label} label={label} onClick={() => onChip(label)} />)}
         </div>
       ) : null}
     </div>
