@@ -4,7 +4,7 @@ set -euo pipefail
 
 APP_DIR=/var/www/pttshop
 DB_PATH="$APP_DIR/data/prod.db"
-BACKUP_DIR=/var/backups/pttshop
+BACKUP_DIR="${BACKUP_DIR:-}"
 PREV_SHA=""
 BACKUP=""
 SERVICE_USER=""
@@ -96,7 +96,18 @@ if [ -z "$SERVICE_USER" ] || [ "$SERVICE_USER" = "root" ]; then
 fi
 
 PREV_SHA="$("${GIT[@]}" rev-parse HEAD)"
-install -d -m 700 "$BACKUP_DIR"
+if [ -n "$BACKUP_DIR" ]; then
+  if ! mkdir -p "$BACKUP_DIR" || [ ! -w "$BACKUP_DIR" ]; then
+    die "Không ghi được BACKUP_DIR."
+  fi
+elif mkdir -p /var/backups/pttshop 2>/dev/null && [ -w /var/backups/pttshop ]; then
+  BACKUP_DIR=/var/backups/pttshop
+else
+  BACKUP_DIR="${HOME}/pttshop-backups"
+  if ! mkdir -p "$BACKUP_DIR" || ! chmod 700 "$BACKUP_DIR" || [ ! -w "$BACKUP_DIR" ]; then
+    die "Không ghi được thư mục sao lưu."
+  fi
+fi
 TS="$(date +%Y%m%d-%H%M%S)"
 db_kind="$(
   set +x
