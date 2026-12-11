@@ -15,6 +15,20 @@ export function resetTestDb() {
 }
 
 export async function cleanDb(prisma: PrismaClient) {
+  await prisma.channelOrder.deleteMany();
+  await prisma.channelListing.deleteMany();
+  await prisma.inventorySyncJob.deleteMany();
+  await prisma.channelSyncSettings.deleteMany();
+  await prisma.ugcEmbed.deleteMany();
+  await prisma.liveLinkSettings.deleteMany();
+  await prisma.aiArtifact.deleteMany();
+  await prisma.aiContentSettings.deleteMany();
+  await prisma.tryOnJob.deleteMany();
+  await prisma.tryOnSettings.deleteMany();
+  await prisma.chatMessage.deleteMany();
+  await prisma.chatSession.deleteMany();
+  await prisma.chatUsageDay.deleteMany();
+  await prisma.chatSettings.deleteMany();
   await prisma.analyticsEvent.deleteMany();
   await prisma.slugRedirect.deleteMany();
   await prisma.supplierDebit.deleteMany();
@@ -23,6 +37,7 @@ export async function cleanDb(prisma: PrismaClient) {
   await prisma.supplierSku.deleteMany();
   await prisma.supplier.deleteMany();
   await prisma.consent.deleteMany();
+  await prisma.reviewMedia.deleteMany();
   await prisma.review.deleteMany();
   await prisma.refundApprovalLog.deleteMany();
   await prisma.refundRequest.deleteMany();
@@ -41,12 +56,30 @@ export async function cleanDb(prisma: PrismaClient) {
   await prisma.shippingWebhookEvent.deleteMany();
   await prisma.crmSyncJob.deleteMany();
   await prisma.emailOutbox.deleteMany();
+  await prisma.notificationLog.deleteMany();
+  await prisma.paymentTransaction.deleteMany();
   await prisma.orderItem.deleteMany();
   await prisma.order.deleteMany();
   await prisma.cartItem.deleteMany();
   await prisma.cart.deleteMany();
   await prisma.wishlistItem.deleteMany();
+  await prisma.loyaltyLedger.deleteMany();
+  await prisma.referral.deleteMany();
+  await prisma.loyaltyAccount.deleteMany();
+  await prisma.loyaltyTier.deleteMany();
+  await prisma.loyaltySettings.deleteMany();
+  await prisma.bundleItem.deleteMany();
+  await prisma.bundle.deleteMany();
+  await prisma.bundleSettings.deleteMany();
+  await prisma.quizOption.deleteMany();
+  await prisma.quizQuestion.deleteMany();
+  await prisma.quizSettings.deleteMany();
+  await prisma.lookItem.deleteMany();
+  await prisma.look.deleteMany();
+  await prisma.productRelation.deleteMany();
+  await prisma.recommendationSettings.deleteMany();
   await prisma.productCollection.deleteMany();
+  await prisma.productAttributes.deleteMany();
   await prisma.productVariant.deleteMany();
   await prisma.productImage.deleteMany();
   await prisma.product.deleteMany();

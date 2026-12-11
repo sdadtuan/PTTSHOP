@@ -1,13 +1,16 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ProductCard } from "@/components/product/product-card";
 import { ProductDetailClient } from "@/components/product/product-detail-client";
+import { BundleOffer } from "@/components/product/bundle-offer";
+import { RecommendationBlock } from "@/components/recommendations/block";
 import { ProductReviews } from "@/components/product/product-reviews";
+import { AnalyticsOnce } from "@/components/legal/measurement";
 import { publicCatalogWhere, publicVariants } from "@/lib/catalog-visibility";
 import { sellableTotals } from "@/lib/dropship/service";
 import { prisma } from "@/lib/prisma";
 import { absoluteUrl, jsonLdScript, productJsonLd, siteBaseUrl } from "@/lib/seo";
+import { storefrontDescription } from "@/lib/ai-content/public";
 import { CUSTOMER_RATING_WHERE } from "@/lib/reviews";
 
 export const dynamic = "force-dynamic";
@@ -23,19 +26,26 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     include: { images: { where: { isHidden: false }, orderBy: { sortOrder: "asc" } } },
   });
   if (!product) return { title: "Sản phẩm", robots: { index: false, follow: false } };
+  const description = storefrontDescription(product.description) ?? undefined;
   const image = product.images.find((item) => item.type !== "video" && !item.isHidden);
   const canonical = `/san-pham/${product.slug}`;
   return {
     title: product.name,
-    description: product.description ?? undefined,
+    description,
     alternates: { canonical },
     robots: { index: true, follow: true },
     openGraph: {
       title: product.name,
-      description: product.description ?? undefined,
+      description,
       url: canonical,
       type: "website",
       images: image ? [{ url: image.url, alt: image.alt || product.name }] : undefined,
+    },
+    twitter: {
+      card: image ? "summary_large_image" : "summary",
+      title: product.name,
+      description,
+      images: image ? [image.url] : undefined,
     },
   };
 }
@@ -92,7 +102,7 @@ export default async function ProductDetailPage({ params }: Props) {
   crumbs.push({ name: product.name, url: pageUrl });
   const structured = productJsonLd({
     name: product.name,
-    description: product.description,
+    description: storefrontDescription(product.description),
     url: pageUrl,
     image: photo ? absoluteUrl(photo.url, base) : null,
     sku: product.variants[0]?.sku ?? null,
@@ -105,31 +115,30 @@ export default async function ProductDetailPage({ params }: Props) {
     customerRating,
   });
 
-  const shippingRow = await prisma.siteSettings.findUnique({
-    where: { id: "default" },
-    select: { shippingPolicyJson: true },
+  const [shippingRow, tryOnSettings] = await Promise.all([
+    prisma.siteSettings.findUnique({
+      where: { id: "default" },
+      select: { shippingPolicyJson: true },
+    }),
+    prisma.tryOnSettings.findUnique({ where: { id: "default" } }),
+  ]);
+  const showTryOn = Boolean(tryOnSettings?.enabled && product.tryOnClean);
+  const TryOnPanel = showTryOn
+    ? (await import("@/components/product/try-on-panel")).TryOnPanel
+    : null;
+  const embeds = await prisma.ugcEmbed.findMany({
+    where: { productId: product.id, status: "published" },
+    select: { id: true, url: true, posterUrl: true, platform: true },
   });
-
-  const related = await prisma.product.findMany({
-    where: {
-      ...publicCatalogWhere,
-      id: { not: product.id },
-      OR: [
-        { slug: { contains: "hoodie", mode: "insensitive" } },
-        { category: { slug: "hoodie" } },
-      ],
-    },
-    include: {
-      images: { where: { isHidden: false }, orderBy: { sortOrder: "asc" } },
-      variants: publicVariants(),
-    },
-    take: 4,
-    orderBy: { updatedAt: "desc" },
-  });
+  const Ugc = embeds.length ? (await import("@/components/ugc/embed-list")).UgcEmbedList : null;
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 md:px-6 md:py-12">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(structured) }} />
+      <AnalyticsOnce
+        name="view_item"
+        params={{ item_id: product.id, item_name: product.name, value: prices.length ? Math.min(...prices) : 0 }}
+      />
       <nav className="mb-6 text-xs text-neutral-500 md:text-xs">
         <div className="-mx-1 flex flex-wrap items-center gap-x-0 gap-y-1 max-md:text-sm max-md:leading-relaxed max-md:py-0.5">
           <Link href="/" className="rounded px-1 py-1 hover:text-neutral-800 max-md:py-1.5">
@@ -156,26 +165,27 @@ export default async function ProductDetailPage({ params }: Props) {
       </nav>
 
       <ProductDetailClient product={productView} shippingPolicyJson={shippingRow?.shippingPolicyJson ?? null} />
+      {TryOnPanel ? (
+        <TryOnPanel
+          productId={product.id}
+          productName={product.name}
+          slug={product.slug}
+          variants={productView.variants.map((variant) => ({
+            id: variant.id,
+            color: variant.color,
+            size: variant.size,
+            price: variant.price,
+            image: product.images.find((image) => image.type !== "video")?.url || "",
+          }))}
+        />
+      ) : null}
+      {Ugc ? <Ugc items={embeds} /> : null}
+
+      <BundleOffer productId={product.id} />
 
       <ProductReviews productId={product.id} />
 
-      {related.length > 0 ? (
-        <section className="mt-16">
-          <div className="mb-6 flex items-end justify-between">
-            <h2 className="type-title text-2xl font-extrabold">
-              Có Thể Bạn Cũng Thích
-            </h2>
-            <Link href="/san-pham" className="text-sm text-[var(--accent)]">
-              Xem tất cả
-            </Link>
-          </div>
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4 md:gap-6">
-            {related.map((p) => (
-              <ProductCard key={p.id} product={p} />
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <RecommendationBlock placement="pdp" productId={product.id} />
     </div>
   );
 }

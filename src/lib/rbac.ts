@@ -192,12 +192,20 @@ const PAGES: Array<{ prefix: string; scope: Scope }> = [
   { prefix: "/admin/hoa-don", scope: "invoices.read" },
   { prefix: "/admin/orders", scope: "orders.read" },
   { prefix: "/admin/coupons", scope: "coupons.read" },
+  { prefix: "/admin/combo", scope: "products.read" },
+  { prefix: "/admin/phong-cach", scope: "products.read" },
+  { prefix: "/admin/lookbook", scope: "products.read" },
+  { prefix: "/admin/goi-y", scope: "products.read" },
   { prefix: "/admin/products", scope: "products.read" },
   { prefix: "/admin/nhap-san-pham", scope: "shipping.read" },
   { prefix: "/admin/import", scope: "shipping.read" },
   { prefix: "/admin/cua-hang", scope: "settings.read" },
   { prefix: "/admin/thanh-toan", scope: "settings.read" },
   { prefix: "/admin/thong-bao", scope: "settings.read" },
+  { prefix: "/admin/nhac-gio", scope: "settings.read" },
+  { prefix: "/admin/tro-ly", scope: "settings.read" },
+  { prefix: "/admin/diem", scope: "settings.read" },
+  { prefix: "/admin/doanh-thu", scope: "dashboard.read" },
   { prefix: "/admin/giao-dien", scope: "products.read" },
   { prefix: "/admin/noi-dung", scope: "products.read" },
   { prefix: "/admin/banners", scope: "products.read" },
@@ -269,6 +277,10 @@ export function scopeForApi(pathname: string, method: string): Scope | Scope[] |
   if (pathname.startsWith("/api/admin/coupons")) return write ? "coupons.write" : "coupons.read";
   if (pathname.startsWith("/api/admin/variants")) return write ? ["products.write", "pricing.write", "shipping.write"] : "products.read";
   if (
+    pathname.startsWith("/api/admin/bundles") ||
+    pathname.startsWith("/api/admin/quiz") ||
+    pathname.startsWith("/api/admin/looks") ||
+    pathname.startsWith("/api/admin/recommendations") ||
     pathname.startsWith("/api/admin/products") ||
     pathname.startsWith("/api/admin/product-images") ||
     pathname.startsWith("/api/admin/categories") ||
@@ -282,13 +294,20 @@ export function scopeForApi(pathname: string, method: string): Scope | Scope[] |
   if (
     pathname.startsWith("/api/admin/shop-profile") ||
     pathname.startsWith("/api/admin/payment-settings") ||
+    pathname.startsWith("/api/admin/message-settings") ||
+    pathname.startsWith("/api/admin/chat-settings") ||
+    pathname.startsWith("/api/admin/try-on") ||
+    pathname.startsWith("/api/admin/ai-content") ||
+    pathname.startsWith("/api/admin/ugc") ||
+    pathname.startsWith("/api/admin/channel-sync") ||
+    pathname.startsWith("/api/admin/loyalty") ||
     pathname.startsWith("/api/admin/emails") ||
     pathname.startsWith("/api/admin/crm")
   ) {
     return write ? "settings.write" : "settings.read";
   }
   if (pathname.startsWith("/api/admin/customers")) return "orders.read";
-  if (pathname.startsWith("/api/admin/stats")) return "dashboard.read";
+  if (pathname.startsWith("/api/admin/stats") || pathname.startsWith("/api/admin/revenue")) return "dashboard.read";
   if (pathname.startsWith("/api/admin/data-requests")) return "staff.read";
   return write ? "staff.write" : "staff.read";
 }

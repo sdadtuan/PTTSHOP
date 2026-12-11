@@ -11,6 +11,9 @@ import {
   type ReviewsSectionContent,
   type SiteSettingsData,
 } from "@/lib/cms/types";
+import { lookbookNav } from "@/lib/looks";
+import { quizIsOpen, quizNav } from "@/lib/quiz";
+import { prisma } from "@/lib/prisma";
 import { getStorefrontUi } from "@/lib/storefront/ui-copy";
 
 /** Header set by middleware for `/?cmsPreview=draft` requests from an ADMIN session. */
@@ -62,17 +65,40 @@ export type StorefrontLayoutSnapshot = {
   ui: Awaited<ReturnType<typeof getStorefrontUi>>;
 };
 
+async function publishedLookCount() {
+  try {
+    return await prisma.look.count({ where: { isPublished: true } });
+  } catch {
+    return 0;
+  }
+}
+
+async function quizOpen() {
+  try {
+    const [settings, activeQuestions] = await Promise.all([
+      prisma.quizSettings.findUnique({ where: { id: "default" } }),
+      prisma.quizQuestion.count({ where: { isActive: true } }),
+    ]);
+    return quizIsOpen({ enabled: settings?.enabled === true, activeQuestions });
+  } catch {
+    return false;
+  }
+}
+
 export async function getStorefrontLayoutForRequest(): Promise<StorefrontLayoutSnapshot> {
   try {
-    const [data, ui] = await Promise.all([
+    const [data, ui, looks, quiz] = await Promise.all([
       viewForMode(await resolveHomepageMode()),
       getStorefrontUi("published"),
+      publishedLookCount(),
+      quizOpen(),
     ]);
+    const navigation = (data.sections.navigation?.content ??
+      defaultSectionContent("navigation")) as NavigationContent;
     return {
       settings: data.settings,
       ui,
-      navigation: (data.sections.navigation?.content ??
-        defaultSectionContent("navigation")) as NavigationContent,
+      navigation: { ...navigation, primaryNav: quizNav(lookbookNav(navigation.primaryNav, looks), quiz) },
       footerLinks: (data.sections.footer_links?.content ??
         defaultSectionContent("footer_links")) as FooterLinksContent,
       floatingContact: (data.sections.floating_contact?.content ??

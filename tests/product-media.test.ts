@@ -255,10 +255,23 @@ describe("PUT/GET /api/admin/products", () => {
     expect((await put(basePayload())).status).toBe(403);
   });
 
+  it("từ chối khi thiếu bảng size, sản phẩm cũ thiếu bảng vẫn bán được", async () => {
+    const admin = await prisma.user.findFirstOrThrow({ where: { role: "ADMIN" } });
+    authMock.mockResolvedValue({ user: { id: admin.id, role: "ADMIN" } });
+    const refused = await put(basePayload({ slug: "test-thieu-size" }));
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toContain("bảng size");
+    const { productId } = await saveProductFull(prisma, basePayload({ slug: "test-cu-thieu-size" }));
+    const stored = await prisma.product.findUniqueOrThrow({ where: { id: productId } });
+    expect(stored.sizeChartJson).toBeNull();
+    expect(stored.saleStatus).toBe("SELLING");
+    expect(stored.isDemo).toBe(false);
+  });
+
   it("admin saves and reloads the same data (persist after reload)", async () => {
     const admin = await prisma.user.findFirstOrThrow({ where: { role: "ADMIN" } });
     authMock.mockResolvedValue({ user: { id: admin.id, role: "ADMIN" } });
-    const res = await put(basePayload());
+    const res = await put(basePayload({ sizeChart: { columns: ["Size", "Ngực"], rows: [["M", "100"]] } }));
     expect(res.status).toBe(200);
     const { product } = await res.json();
     const reload = await productsGET(new Request(`http://localhost/api/admin/products?id=${product.id}`));

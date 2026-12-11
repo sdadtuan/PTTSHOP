@@ -13,6 +13,8 @@ import {
   paymentMethodLine,
   policyParagraphs,
   presentShippingBullets,
+  applyCartShippingNote,
+  cartShippingNote,
   purchaseBadges,
   visibleFloatingItems,
   visibleTrustText,
@@ -31,6 +33,7 @@ const emptyProfile = {
   codEnabled: true,
   bankTransferEnabled: false,
   bankVisible: false,
+  lowStockThreshold: null,
 };
 
 const bank = {
@@ -106,6 +109,20 @@ describe("shop profile display", () => {
     const policy = policyParagraphs("chinh-sach-doi-tra", ["Bản nháp.", "Hàng cần còn tem."], profile);
     expect(policy.join(" ")).toContain("14 ngày");
     expect(policy.join(" ")).not.toMatch(/7 ngày|30 ngày/);
+  });
+
+  it("builds the cart shipping note from the threshold and hides it when empty", () => {
+    expect(cartShippingNote(null)).toBeNull();
+    expect(cartShippingNote(undefined)).toBeNull();
+    expect(cartShippingNote(0)).toBeNull();
+    const million = purchaseBadges({ freeShipThreshold: 1_000_000, returnWindowDays: null })[0].replace("Freeship từ ", "");
+    expect(cartShippingNote(1_000_000)).toBe(`Miễn phí ship đơn từ ${million}`);
+    const changed = purchaseBadges({ freeShipThreshold: 250_000, returnWindowDays: null })[0].replace("Freeship từ ", "");
+    expect(cartShippingNote(250_000)).toBe(`Miễn phí ship đơn từ ${changed}`);
+    const stale = { cart: { shippingNote: "Miễn phí ship đơn từ 500.000đ", title: "Giỏ hàng" } };
+    expect(applyCartShippingNote(stale, 1_000_000).cart.shippingNote).toBe(`Miễn phí ship đơn từ ${million}`);
+    expect(applyCartShippingNote(stale, null).cart.shippingNote).toBe("");
+    expect(applyCartShippingNote(stale, null).cart.title).toBe("Giỏ hàng");
   });
 
   it("leaves the shipping fee unset instead of adding zero, unless the order reaches the threshold", () => {

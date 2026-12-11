@@ -25,10 +25,10 @@ test.describe("Storefront", () => {
   test("hero shatter collage has 6 pieces on desktop", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("/");
-    const collage = page.getByTestId("hero-shatter-collage");
+    const collage = page.locator("[data-testid=hero-shatter-collage]:visible");
     await expect(collage).toBeVisible();
     await expect(collage).toHaveAttribute("data-piece-count", "6");
-    await expect(page.getByTestId("hero-shatter-cell")).toHaveCount(6);
+    await expect(page.locator("[data-testid=hero-shatter-cell]:visible")).toHaveCount(6);
     const box = await collage.boundingBox();
     expect(box).toBeTruthy();
     const aspect = box!.width / box!.height;
@@ -40,7 +40,7 @@ test.describe("Storefront", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("/");
-    const collage = page.getByTestId("hero-shatter-collage");
+    const collage = page.locator("[data-testid=hero-shatter-collage]:visible");
     await expect(collage).toHaveAttribute("data-reduced-motion", "true");
   });
 

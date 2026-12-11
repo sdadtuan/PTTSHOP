@@ -12,6 +12,7 @@ import { autoIssueIfReady } from "@/lib/invoices/service";
 import { reviewPaymentConfirm } from "@/lib/payments/confirm";
 import { holdEnforceFrom, releaseExpiredUnpaid } from "@/lib/payments/hold";
 import { prisma } from "@/lib/prisma";
+import { recordOrderNotice } from "@/lib/notify/order-notice";
 
 export async function GET(req: Request) {
   try {
@@ -111,6 +112,8 @@ export async function PATCH(req: Request) {
         });
         await autoIssueIfReady(prisma, paid.id, "PAID");
         await recordAudit({ access: session.access, actorId: session.user.id, actorEmail: session.user.email, action: "CONFIRM_PAID", entityType: "Order", entityId: paid.id, before: { paymentStatus: current.paymentStatus }, after: { paymentStatus: "PAID" }, req });
+        const { syncShopOrder } = await import("@/lib/ops/crm-order");
+        await syncShopOrder(paid.id, "paid");
         return jsonOk({ order: paid });
       } catch (err) {
         if (err instanceof Prisma.PrismaClientKnownRequestError) throw err;
@@ -137,6 +140,11 @@ export async function PATCH(req: Request) {
       data,
     });
     if (order.status === "COMPLETED") await autoIssueIfReady(prisma, order.id, "DELIVERED");
+    const { syncOrderLoyalty } = await import("@/lib/loyalty-sync");
+    await syncOrderLoyalty(order.id);
+    const { syncShopOrder } = await import("@/lib/ops/crm-order");
+    if (order.status === "SHIPPING") await syncShopOrder(order.id, "shipped");
+    if (order.status === "COMPLETED") await syncShopOrder(order.id, "delivered");
     if (order.paymentStatus === "PAID") await autoIssueIfReady(prisma, order.id, "PAID");
 
     if (body.status) {
@@ -147,6 +155,16 @@ export async function PATCH(req: Request) {
         customerName: order.customerName,
         status: ORDER_STATUS_LABELS[order.status],
       });
+      try {
+        await recordOrderNotice(prisma, {
+          orderId: order.id,
+          status: order.status,
+          phone: order.customerPhone,
+          email: order.customerEmail,
+        });
+      } catch {
+        // ZNS lỗi không chặn đổi trạng thái.
+      }
     }
 
     return jsonOk({ order });

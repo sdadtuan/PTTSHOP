@@ -128,7 +128,17 @@ export function PdpTabFields({
 
       {tab === "size" ? (
         <div className="min-w-0 space-y-3">
-          <StatusLine custom={draft.sizeTouched} fallback="Đang dùng bảng size mặc định của cửa hàng." />
+          <StatusLine custom={draft.sizeTouched} fallback="Bảng này chưa được lưu. Bấm “Dùng bảng size này” hoặc sửa một ô để lưu cùng sản phẩm." />
+          {!draft.sizeTouched ? (
+            <button
+              type="button"
+              data-testid="pe-size-confirm"
+              className="rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-950"
+              onClick={() => onChange({ ...draft, sizeTouched: true })}
+            >
+              Dùng bảng size này
+            </button>
+          ) : null}
           <SizeChartEditor
             chart={draft.sizeChart}
             onChange={(sizeChart) => onChange({ ...draft, sizeChart, sizeTouched: true })}

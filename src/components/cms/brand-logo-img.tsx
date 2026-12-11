@@ -28,6 +28,7 @@ export function BrandLogoImg({
       <img
         src={src}
         alt={alt}
+        fetchPriority="low"
         className={cn("object-contain md:hidden", className)}
         style={logoImgStyle(mobile, slot === "header" ? { ignoreMaxWidth: true } : undefined)}
       />
@@ -35,6 +36,7 @@ export function BrandLogoImg({
       <img
         src={src}
         alt={alt}
+        fetchPriority="low"
         className={cn("hidden object-contain md:block", className)}
         style={logoImgStyle(desktop)}
       />

@@ -16,6 +16,7 @@ export type ShopProfile = {
   codEnabled: boolean;
   bankTransferEnabled: boolean;
   bankVisible: boolean;
+  lowStockThreshold: number | null;
 };
 
 export type ShopFacts = {
@@ -139,6 +140,23 @@ export function orderMoney(subtotal: number, shippingFee: number | null, discoun
     total: Math.max(0, subtotal - discount + (pending ? 0 : shippingFee)),
     shippingText: pending ? SHIPPING_PENDING_COPY : shippingFee === 0 ? "Miễn phí" : null,
     totalNote: pending ? TOTAL_EXCLUDES_SHIPPING_COPY : null,
+  };
+}
+
+/** Câu giỏ/checkout. Ngưỡng trống thì không có câu và không có số mặc định. */
+export function cartShippingNote(threshold: number | null | undefined) {
+  const value = optionalPositive(threshold);
+  if (value == null) return null;
+  return `Miễn phí ship đơn từ ${formatVnd(value)}`;
+}
+
+export function applyCartShippingNote<T extends { cart: { shippingNote: string } }>(
+  ui: T,
+  threshold: number | null | undefined,
+): T {
+  return {
+    ...ui,
+    cart: { ...ui.cart, shippingNote: cartShippingNote(threshold) ?? "" },
   };
 }
 

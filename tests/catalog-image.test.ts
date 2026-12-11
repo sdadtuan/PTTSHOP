@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isCatalogMediaSrc } from "@/lib/catalog-image";
+import { heroImageUrls, isCatalogMediaSrc, optimizedPublicImageUrl } from "@/lib/catalog-image";
 import { pickSizeForColor } from "@/lib/variant-stock";
 
 describe("isCatalogMediaSrc", () => {
-  it("bỏ tối ưu Next cho ảnh /media/ do Nginx phục vụ", () => {
+  it("nhận diện ảnh /media/", () => {
     expect(isCatalogMediaSrc("/media/catalog/ao.jpg")).toBe(true);
     expect(isCatalogMediaSrc("/media/catalog/a.JPEG")).toBe(true);
     expect(isCatalogMediaSrc("/media/uploads/logo.png")).toBe(true);
@@ -18,6 +18,19 @@ describe("isCatalogMediaSrc", () => {
       ),
     ).toBe(false);
     expect(isCatalogMediaSrc("")).toBe(false);
+  });
+});
+
+describe("optimizedPublicImageUrl", () => {
+  it("đưa ảnh /media/ và ảnh public qua optimizer, đúng bề rộng hero", () => {
+    const media = optimizedPublicImageUrl("/media/uploads/1795691224009-81a1d7a4.webp", 180);
+    expect(media).toContain("/_next/image?url=");
+    expect(media).toContain("w=256");
+    expect(media).not.toBe("/media/uploads/1795691224009-81a1d7a4.webp");
+    const hero = heroImageUrls("/images/home-v2/hero-main.jpg");
+    expect(hero.mobile).toContain("w=640");
+    expect(hero.desktop).toContain("w=1200");
+    expect(hero.mobile).not.toContain("1795420767527");
   });
 });
 

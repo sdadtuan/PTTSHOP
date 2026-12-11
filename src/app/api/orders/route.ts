@@ -17,28 +17,37 @@ import { holdEnforceFrom, releaseExpiredUnpaid } from "@/lib/payments/hold";
 import { transferEmailLogText, transferEmailText, transferView } from "@/lib/payments/instructions";
 import { createPayosLink, payosEnv } from "@/lib/payments/payos";
 import { checkoutMethodError, quoteFromServerPrices } from "@/lib/payments/policy";
-import { getPaymentConfig } from "@/lib/payments/store";
+import { gatewaySecrets, visibleGateways } from "@/lib/payments/gateways";
+import { getPaymentConfig, getGatewayFlags } from "@/lib/payments/store";
 import { prisma } from "@/lib/prisma";
 import { NOT_FOR_SALE_MESSAGE, variantIsForSale } from "@/lib/catalog-visibility";
 import { checkoutConsentPlan, clientIp, recordConsents } from "@/lib/consent";
 import { orderBuyerId } from "@/lib/order-buyer";
 import { nextOrderNumber } from "@/lib/order-number";
 import { poFile } from "@/lib/dropship/orders";
-import { planCheckoutLines } from "@/lib/dropship/service";
+import { planCheckoutLines, sellableTotals } from "@/lib/dropship/service";
+import { claimWarehouseStock } from "@/lib/inventory/claim";
+import { merchandiseAfterBundle, settleBundles } from "@/lib/bundles";
+import { ledgerBalance, redeemQuote } from "@/lib/loyalty";
+import { loadLoyaltyRule } from "@/lib/loyalty-sync";
+import { bundleSettings } from "@/lib/bundles-public";
 import { quoteCheckout } from "@/lib/shipping/service";
 import { hashReceiptToken, RECEIPT_COOKIE } from "@/lib/order-receipt-token";
-import { emailSchema, phoneSchema } from "@/lib/validation";
+import { checkoutItemSchema, checkoutPhoneSchema } from "@/lib/checkout/order-input";
+import { emailSchema } from "@/lib/validation";
 
 const bodySchema = z.object({
   customerName: z.string().trim().min(2).max(80),
-  customerPhone: phoneSchema,
+  customerPhone: checkoutPhoneSchema,
   customerEmail: emailSchema.optional().or(z.literal("")),
   address: z.string().trim().min(5).max(200),
   provinceCode: z.string().trim().min(2).max(2),
   wardCode: z.string().trim().min(5).max(5),
   note: z.string().max(500).optional(),
-  paymentMethod: z.enum(["COD", "BANK_TRANSFER", "PAYOS"]),
+  paymentMethod: z.enum(["COD", "BANK_TRANSFER", "PAYOS", "VIETQR", "MOMO", "ZALOPAY"]),
   couponCode: z.string().trim().max(40).optional().or(z.literal("")),
+  loyaltyPoints: z.number().int().min(0).max(100_000).optional(),
+  referralCode: z.string().trim().max(40).optional().or(z.literal("")),
   invoiceCompanyName: z.string().trim().max(160).optional().or(z.literal("")),
   invoiceTaxCode: z.string().trim().max(14).optional().or(z.literal("")),
   invoiceAddress: z.string().trim().max(200).optional().or(z.literal("")),
@@ -51,14 +60,7 @@ const bodySchema = z.object({
       }),
     )
     .default([]),
-  items: z
-    .array(
-      z.object({
-        variantId: z.string().min(1),
-        quantity: z.number().int().positive().max(99),
-      }),
-    )
-    .min(1),
+  items: z.array(checkoutItemSchema).min(1),
 });
 
 function orderNumber() {
@@ -122,11 +124,58 @@ export async function POST(req: Request) {
       quantity: line.item.quantity,
     }));
     const subtotalPreview = catalogLines.reduce((sum, line) => sum + line.price * line.quantity, 0);
+    const bundleIds = [...new Set(data.items.map((item) => item.bundleId).filter((id): id is string => Boolean(id)))];
+    const settings = await bundleSettings();
+    const bundleRows = bundleIds.length
+      ? await prisma.bundle.findMany({
+          where: { id: { in: bundleIds } },
+          include: { items: { include: { product: { include: { variants: { select: { id: true } } } } } } },
+        })
+      : [];
+    const submittedProducts = new Set(lines.map((line) => line.variant.productId));
+    const missingProducts = bundleRows.flatMap((bundle) =>
+      bundle.items.map((item) => item.product).filter((product) => !submittedProducts.has(product.id)),
+    );
+    const missingStock = await sellableTotals(
+      prisma,
+      missingProducts.flatMap((product) => product.variants.map((variant) => variant.id)),
+    );
+    const unavailableProductIds = missingProducts
+      .filter((product) => product.variants.every((variant) => (missingStock.get(variant.id) ?? 0) <= 0))
+      .map((product) => product.id);
+    const settled = settleBundles({
+      lines: lines.map((line) => ({
+        variantId: line.variant.id,
+        productId: line.variant.productId,
+        unitPrice: line.variant.price,
+        quantity: line.item.quantity,
+        bundleId: line.item.bundleId || null,
+      })),
+      bundles: bundleRows.map((bundle) => ({
+        id: bundle.id,
+        title: bundle.title,
+        isPublished: bundle.isPublished,
+        startsAt: bundle.startsAt,
+        endsAt: bundle.endsAt,
+        priceMode: bundle.priceMode,
+        priceVnd: bundle.priceVnd,
+        percentOff: bundle.percentOff,
+        productIds: bundle.items.map((item) => item.productId),
+      })),
+      now: new Date(),
+      couponRequested: Boolean(data.couponCode),
+      stackCoupon: settings.stackCoupon,
+      outOfStockMode: settings.outOfStockMode,
+      unavailableProductIds,
+    });
+    if (settled.error) throw new ApiError(settled.error, 400);
+    const bundleDiscount = settled.discount;
+    const goodsForShipping = merchandiseAfterBundle(subtotalPreview, bundleDiscount);
     const place = resolveAddress(data.provinceCode, data.wardCode);
     if (!place) throw new ApiError("Tỉnh hoặc phường/xã không hợp lệ.", 400);
     const shippingQuote = await quoteCheckout({
       db: prisma,
-      subtotal: subtotalPreview,
+      subtotal: goodsForShipping,
       provinceCode: data.provinceCode,
       wardCode: data.wardCode,
     });
@@ -137,17 +186,45 @@ export async function POST(req: Request) {
     let couponId: string | null = null;
 
     if (data.couponCode) {
-      const coupon = await findValidCoupon(prisma, data.couponCode, subtotalPreview);
-      discount = computeCouponDiscount(coupon, subtotalPreview);
+      const couponBase = merchandiseAfterBundle(subtotalPreview, bundleDiscount);
+      const coupon = await findValidCoupon(prisma, data.couponCode, couponBase);
+      discount = computeCouponDiscount(coupon, couponBase);
       couponCode = coupon.code;
       couponId = coupon.id;
     }
 
-    const priced = quoteFromServerPrices(catalogLines, shippingFee, discount);
+    let loyaltyDiscount = 0;
+    let loyaltyPoints = 0;
+    const loyaltyRule = await loadLoyaltyRule();
+    const goodsAfterCoupon = Math.max(0, merchandiseAfterBundle(subtotalPreview, bundleDiscount) - discount);
+    if (data.loyaltyPoints && loyaltyRule.enabled) {
+      if (!session?.user?.id) throw new ApiError("Đăng nhập để dùng điểm.", 400);
+      const account = await prisma.loyaltyAccount.findUnique({
+        where: { userId: session.user.id },
+        include: { entries: true },
+      });
+      const quote = redeemQuote({
+        rule: loyaltyRule,
+        balance: ledgerBalance(account?.entries || []),
+        requested: data.loyaltyPoints,
+        goodsTotal: goodsAfterCoupon,
+      });
+      if (quote.error) throw new ApiError(quote.error, 400);
+      loyaltyDiscount = quote.discount;
+      loyaltyPoints = quote.points;
+    }
+
+    const priced = quoteFromServerPrices(catalogLines, shippingFee, discount + bundleDiscount + loyaltyDiscount);
     const subtotal = priced.subtotal;
     const total = priced.total;
     const paymentConfig = await getPaymentConfig();
     const payos = payosEnv();
+    const gateway = data.paymentMethod.toLowerCase();
+    if (gateway === "vietqr" || gateway === "momo" || gateway === "zalopay") {
+      const flags = await getGatewayFlags();
+      const visible = visibleGateways(flags, gatewaySecrets());
+      if (!visible[gateway]) throw new ApiError("Cổng thanh toán chưa được cấu hình.", 400);
+    }
     const methodError = checkoutMethodError(data.paymentMethod, total, paymentConfig, payos.enabled);
     if (methodError) throw new ApiError(methodError, 400);
     const invoice = invoiceFields(data);
@@ -177,12 +254,13 @@ export async function POST(req: Request) {
     const order = await prisma.$transaction(async (tx) => {
       for (const { variant, plan } of lines) {
         if (plan.warehouseQty > 0) {
-          const updated = await tx.productVariant.updateMany({
-            where: { id: variant.id, stock: { gte: plan.warehouseQty } },
-            data: { stock: { decrement: plan.warehouseQty } },
-          });
-          if (updated.count === 0) {
-            throw new ApiError(`Không đủ tồn kho: ${variant.product.name} (${variant.size})`, 400);
+          try {
+            await claimWarehouseStock(tx, variant.id, plan.warehouseQty);
+          } catch (error) {
+            if (error instanceof ApiError) {
+              throw new ApiError(`Không đủ tồn kho: ${variant.product.name} (${variant.size})`, 400);
+            }
+            throw error;
           }
         }
         if (plan.supplierQty > 0 && plan.supplierId) {
@@ -223,7 +301,10 @@ export async function POST(req: Request) {
           couponCode,
           subtotal,
           shippingFee,
-          discount,
+          discount: discount + bundleDiscount + loyaltyDiscount,
+          bundleDiscount,
+          loyaltyDiscount,
+          referralCode: loyaltyRule.enabled && data.referralCode ? data.referralCode : null,
           total,
           paymentDueAt,
           payosOrderCode,
@@ -242,11 +323,30 @@ export async function POST(req: Request) {
               quantity: item.quantity,
               supplierQty: plan.supplierQty,
               supplierId: plan.supplierId,
+              bundleId: item.bundleId || null,
             })),
           },
         },
         include: { items: true },
       });
+      if (loyaltyPoints > 0 && session?.user?.id) {
+        const account = await tx.loyaltyAccount.findUnique({
+          where: { userId: session.user.id },
+          include: { entries: true },
+        });
+        if (!account || ledgerBalance(account.entries) < loyaltyPoints) {
+          throw new ApiError("Không đủ điểm.", 400);
+        }
+        await tx.loyaltyLedger.create({
+          data: {
+            accountId: account.id,
+            orderId: created.id,
+            delta: -loyaltyPoints,
+            reason: "REDEEM",
+            idempotencyKey: `redeem:${created.id}`,
+          },
+        });
+      }
 
       const warehouseLines = created.items.filter((item) => item.quantity - item.supplierQty > 0);
       const supplierGroups = new Map<string, typeof created.items>();
@@ -390,6 +490,9 @@ export async function POST(req: Request) {
       transferLogText: view ? transferEmailLogText(view) : undefined,
       qrPng,
     });
+
+    const { syncShopOrder } = await import("@/lib/ops/crm-order");
+    await syncShopOrder(order.id, "created");
 
     const jar = await cookies();
     jar.set(RECEIPT_COOKIE, `${order.orderNumber}.${receiptToken}`, {

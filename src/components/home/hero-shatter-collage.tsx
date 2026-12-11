@@ -1,72 +1,157 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useMemo, useSyncExternalStore, type CSSProperties } from "react";
 import { FRAME_ASPECT, GAPS, HERO_GRID } from "@/config/home-frame-specs";
-import { optimizedPublicImageUrl } from "@/lib/catalog-image";
+import { HERO_LCP_SIZES, heroImageUrls } from "@/lib/catalog-image";
 import { cn } from "@/lib/utils";
 
 type Props = {
   src: string;
   className?: string;
-  /** Loop period in ms (shatter → assemble → hold). */
+  /** Loop period in ms (hold → shatter → assemble). */
   cycleMs?: number;
 };
 
-function useMediaQuery(query: string) {
+type Cell = {
+  i: number;
+  posX: number;
+  posY: number;
+  restX: number;
+  restY: number;
+  restRot: number;
+  dx: number;
+  dy: number;
+  rot: number;
+};
+
+function useReducedMotion() {
   return useSyncExternalStore(
     (onChange) => {
-      const mq = window.matchMedia(query);
+      const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
       mq.addEventListener("change", onChange);
       return () => mq.removeEventListener("change", onChange);
     },
-    () => window.matchMedia(query).matches,
+    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     () => false,
   );
 }
 
+function buildCells(cols: number, rows: number): Cell[] {
+  const count = cols * rows;
+  return Array.from({ length: count }, (_, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    return {
+      i,
+      posX: cols === 1 ? 50 : (col / (cols - 1)) * 100,
+      posY: rows === 1 ? 50 : (row / (rows - 1)) * 100,
+      restX: ((i % 3) - 1) * 10 + (col === 0 ? -8 : 6),
+      restY: ((i % 2) * 2 - 1) * (6 + row * 2),
+      restRot: (i % 2 === 0 ? -1 : 1) * (2.4 + i * 0.55),
+      dx: (col - (cols - 1) / 2) * 28,
+      dy: (row - (rows - 1) / 2) * 36 - 20,
+      rot: (i % 2 === 0 ? -1 : 1) * (8 + i * 2),
+    };
+  });
+}
+
 /**
  * Hero collage: one photo sliced into a grid that shatters then reassembles.
- * GPU-friendly CSS transforms; respects prefers-reduced-motion.
+ * Both grids are in the first HTML so the phone LCP cell is visible before JS.
+ * Motion starts only after that image has decoded, and the first keyframe stays visible.
  */
 export function HeroShatterCollage({
   src,
   className,
   cycleMs = 7000,
 }: Props) {
-  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const mobile = useMediaQuery("(max-width: 767px)");
-  const cols: number = mobile ? HERO_GRID.mobile.cols : HERO_GRID.desktop.cols;
-  const rows: number = mobile ? HERO_GRID.mobile.rows : HERO_GRID.desktop.rows;
-  const count = cols * rows;
-  const [tick, setTick] = useState(0);
-
-  useEffect(() => {
-    if (reduced) return;
-    const id = window.setInterval(() => setTick((t) => t + 1), cycleMs);
-    return () => window.clearInterval(id);
-  }, [cycleMs, reduced]);
-
-  const cells = useMemo(
-    () =>
-      Array.from({ length: count }, (_, i) => {
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        const posX = cols === 1 ? 50 : (col / (cols - 1)) * 100;
-        const posY = rows === 1 ? 50 : (row / (rows - 1)) * 100;
-        const restX = ((i % 3) - 1) * 10 + (col === 0 ? -8 : 6);
-        const restY = ((i % 2) * 2 - 1) * (6 + row * 2);
-        const restRot = (i % 2 === 0 ? -1 : 1) * (2.4 + i * 0.55);
-        return { i, col, row, posX, posY, restX, restY, restRot };
-      }),
-    [cols, rows, count],
+  const reduced = useReducedMotion();
+  const images = heroImageUrls(src);
+  const mobileCells = useMemo(
+    () => buildCells(HERO_GRID.mobile.cols, HERO_GRID.mobile.rows),
+    [],
+  );
+  const desktopCells = useMemo(
+    () => buildCells(HERO_GRID.desktop.cols, HERO_GRID.desktop.rows),
+    [],
   );
 
+  function arm(node: HTMLDivElement | null) {
+    if (!node) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) {
+      node.classList.remove("hero-shatter--play");
+      return;
+    }
+    if (node.dataset.armed === "1") return;
+    node.dataset.armed = "1";
+    const narrow = window.matchMedia("(max-width: 767px)").matches;
+    const url = narrow ? images.mobile : images.desktop;
+    const image = new Image();
+    const begin = () => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => node.classList.add("hero-shatter--play"));
+      });
+    };
+    image.onload = begin;
+    image.onerror = begin;
+    image.src = url;
+    if (image.complete) begin();
+  }
+
+  return (
+    <>
+      <Collage
+        cells={mobileCells}
+        cols={HERO_GRID.mobile.cols}
+        rows={HERO_GRID.mobile.rows}
+        images={images}
+        cycleMs={cycleMs}
+        reduced={reduced}
+        className={cn("grid max-md:max-h-[min(50vh,380px)] max-md:w-full md:hidden", className)}
+        arm={arm}
+      />
+      <Collage
+        cells={desktopCells}
+        cols={HERO_GRID.desktop.cols}
+        rows={HERO_GRID.desktop.rows}
+        images={images}
+        cycleMs={cycleMs}
+        reduced={reduced}
+        className={cn("hidden md:grid", className)}
+        arm={arm}
+      />
+    </>
+  );
+}
+
+function Collage({
+  cells,
+  cols,
+  rows,
+  images,
+  cycleMs,
+  reduced,
+  className,
+  arm,
+}: {
+  cells: Cell[];
+  cols: number;
+  rows: number;
+  images: { mobile: string; desktop: string };
+  cycleMs: number;
+  reduced: boolean;
+  className?: string;
+  arm: (node: HTMLDivElement | null) => void;
+}) {
   return (
     <div
-      className={cn("hero-shatter max-md:max-h-[min(50vh,380px)] max-md:w-full", className)}
+      ref={arm}
+      className={cn("hero-shatter", className)}
       style={
         {
-          ["--hero-src"]: `url("${optimizedPublicImageUrl(src)}")`,
+          ["--hero-src-sm"]: `url("${images.mobile}")`,
+          ["--hero-src-lg"]: `url("${images.desktop}")`,
           ["--hero-cols"]: cols,
           ["--hero-rows"]: rows,
           ["--hero-cycle"]: `${cycleMs}ms`,
@@ -76,30 +161,48 @@ export function HeroShatterCollage({
       }
       data-testid="hero-shatter-collage"
       data-reduced-motion={reduced ? "true" : "false"}
-      data-piece-count={count}
-      key={reduced ? "static" : `cycle-${tick}`}
+      data-piece-count={cells.length}
       role="img"
       aria-label="Hero collage PTT Shop"
     >
       {cells.map((cell) => (
         <div
           key={cell.i}
-          className={cn("hero-shatter__cell", !reduced && "hero-shatter__cell--anim")}
+          className="hero-shatter__cell"
           style={
             {
-              ["--pos-x"]: `${cell.posX}%`,
-              ["--pos-y"]: `${cell.posY}%`,
               ["--stagger"]: `${cell.i * 45}ms`,
-              ["--dx"]: `${(cell.col - (cols - 1) / 2) * 28}px`,
-              ["--dy"]: `${(cell.row - (rows - 1) / 2) * 36 - 20}px`,
-              ["--rot"]: `${(cell.i % 2 === 0 ? -1 : 1) * (8 + cell.i * 2)}deg`,
+              ["--dx"]: `${cell.dx}px`,
+              ["--dy"]: `${cell.dy}px`,
+              ["--rot"]: `${cell.rot}deg`,
               ["--rest-x"]: `${cell.restX}px`,
               ["--rest-y"]: `${cell.restY}px`,
               ["--rest-rot"]: `${cell.restRot}deg`,
             } as CSSProperties
           }
           data-testid="hero-shatter-cell"
-        />
+        >
+          {/* Ảnh cắt bằng tay, URL đã qua optimizer. next/image bọc thêm một lần nữa. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={rows > 2 ? images.desktop : images.mobile}
+            alt=""
+            aria-hidden
+            width={640}
+            height={870}
+            sizes={rows <= 2 ? HERO_LCP_SIZES : undefined}
+            fetchPriority={rows <= 2 ? "high" : "low"}
+            decoding="async"
+            loading={rows > 2 ? "lazy" : undefined}
+            className="hero-shatter__photo"
+            style={{
+              width: `${cols * 100}%`,
+              height: `${rows * 100}%`,
+              left: `${-(cell.i % cols) * 100}%`,
+              top: `${-Math.floor(cell.i / cols) * 100}%`,
+            }}
+          />
+        </div>
       ))}
     </div>
   );

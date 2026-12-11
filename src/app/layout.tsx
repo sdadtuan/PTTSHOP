@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { Metadata } from "next";
 import { StorefrontLayoutProvider } from "@/components/cms/storefront-layout-context";
 import { Be_Vietnam_Pro } from "next/font/google";
@@ -13,11 +13,18 @@ import { StorefrontFrame } from "@/components/layout/storefront-frame";
 import { Providers } from "@/components/providers";
 import { ShopProfileProvider } from "@/components/cms/shop-profile-context";
 import { getSiteSettingsForRequest, getStorefrontLayoutForRequest } from "@/lib/cms/published";
+import { getMeasurementIds } from "@/lib/analytics/load";
+import { getExperiments } from "@/lib/experiments/load";
+import { ExperimentProvider } from "@/components/experiments/experiment-provider";
+import { widgetVisible } from "@/lib/chat/answer";
+import { providerReady } from "@/lib/chat/llm";
+import { prisma } from "@/lib/prisma";
 import { getShopProfile } from "@/lib/shop/load";
+import { applyCartShippingNote } from "@/lib/shop/profile";
 import { DEFAULT_SITE_SETTINGS } from "@/lib/cms/types";
 import { displayBrandName } from "@/lib/public-brand";
 import { CONSENT_DEFAULT_SCRIPT } from "@/lib/tracking";
-import { jsonLdScript, organizationJsonLd, siteBaseUrl } from "@/lib/seo";
+import { jsonLdScript, organizationJsonLd, siteBaseUrl, websiteJsonLd } from "@/lib/seo";
 import Script from "next/script";
 import "./globals.css";
 
@@ -31,6 +38,9 @@ const sans = Be_Vietnam_Pro({
   subsets: ["latin", "vietnamese"],
   weight: ["400", "500", "600", "700", "800", "900"],
   display: "swap",
+  // Không preload: các file weight/subset không được tính vào LCP và không
+  // tranh request với ảnh hero. Fallback đã chỉnh metric, chữ đổi mặt sau khi tải.
+  preload: false,
 });
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -64,11 +74,28 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
-  const [settings, layoutCms, shopProfile] = await Promise.all([
+  const [settings, layoutCms, shopProfile, measurementIds, experiments, chatRow] = await Promise.all([
     getSiteSettingsForRequest(),
     getStorefrontLayoutForRequest(),
     getShopProfile(),
+    getMeasurementIds(),
+    getExperiments(),
+    prisma.chatSettings.findUnique({ where: { id: "default" } }).catch(() => null),
   ]);
+  const chatProvider = chatRow?.provider || "";
+  const showChat = widgetVisible({
+    enabled: chatRow?.enabled === true,
+    provider: chatProvider,
+    keyConfigured: providerReady(chatProvider),
+  });
+  if (chatRow?.enabled === true && !showChat && chatProvider.trim() && chatProvider !== "mock") {
+    console.warn(`[chat] ẩn widget vì provider ${chatProvider} chưa có key`);
+  }
+  let chatSlot: ReactNode = null;
+  if (showChat) {
+    const { ChatWidget } = await import("@/components/chat/chat-widget");
+    chatSlot = <ChatWidget consultEnabled={chatRow?.consultEnabled === true} />;
+  }
   const accent = settings.brandColor || DEFAULT_SITE_SETTINGS.brandColor;
   // Default colour keeps the exact globals.css tokens (identical to 6003c40);
   // a custom brand colour overrides --accent / --accent-soft site-wide.
@@ -93,23 +120,30 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: jsonLdScript(organizationJsonLd({ name: brand, url: siteBaseUrl() })),
+            __html: jsonLdScript([
+              organizationJsonLd({
+                name: brand,
+                url: siteBaseUrl(),
+                telephone: shopProfile.hotline,
+                email: shopProfile.email,
+                address: shopProfile.address,
+              }),
+              websiteJsonLd({ name: brand, url: siteBaseUrl() }),
+            ]),
           }}
         />
         <Providers>
           <ShopProfileProvider value={shopProfile}>
+          <ExperimentProvider value={experiments}>
           <SiteBrandProvider settings={settings}>
-            <StorefrontLayoutProvider value={layoutCms}>
+            <StorefrontLayoutProvider value={{ ...layoutCms, ui: applyCartShippingNote(layoutCms.ui, shopProfile.freeShipThreshold) }}>
               <CartProvider>
+                <Measurement ids={measurementIds} />
+                {chatSlot}
                 <StorefrontFrame
                   header={<Header />}
                   banner={<CookieBanner />}
-                  extras={
-                    <>
-                      <Measurement />
-                      <FloatingSocial />
-                    </>
-                  }
+                  extras={<FloatingSocial />}
                 >
                   <main className="min-w-0 flex-1">{children}</main>
                   <Footer />
@@ -117,6 +151,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               </CartProvider>
             </StorefrontLayoutProvider>
           </SiteBrandProvider>
+          </ExperimentProvider>
           </ShopProfileProvider>
         </Providers>
       </body>

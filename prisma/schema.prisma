@@ -30,6 +30,9 @@ enum PaymentMethod {
   COD
   BANK_TRANSFER
   PAYOS
+  VIETQR
+  MOMO
+  ZALOPAY
 }
 
 enum PaymentStatus {
@@ -57,6 +60,7 @@ model User {
   addresses     Address[]
   roleAssignments UserRoleAssignment[]
   twoFactor     AdminTwoFactor?
+  loyalty       LoyaltyAccount?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 }
@@ -153,6 +157,10 @@ model Product {
   variants     ProductVariant[]
   collections  ProductCollection[]
   reviews      Review[]
+  relationsFrom ProductRelation[] @relation("RelationFrom")
+  relationsTo   ProductRelation[] @relation("RelationTo")
+  lookItems     LookItem[]
+  bundleItems   BundleItem[]
   isFeatured   Boolean             @default(false)
   isNew        Boolean             @default(false)
   isBestSeller Boolean             @default(false)
@@ -170,8 +178,196 @@ model Product {
   saleStatus   String              @default("SELLING")
   /// Hàng demo. Storefront ẩn; admin vẫn xem. Không xóa cứng.
   isDemo       Boolean             @default(false)
+  /// Ảnh sạch (phẳng hoặc mannequin) đủ điều kiện thử đồ. Mặc định tắt.
+  tryOnClean   Boolean             @default(false)
+  /// Chữ thường, không dấu, gồm tên, danh mục, màu và size. Null = chưa điền.
+  searchText   String?
+  /// Thuộc tính tư vấn. Không có dòng = chưa nhập. Không đổi sizeChartJson hay trạng thái bán.
+  attributes   ProductAttributes?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
+
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_searchText_trgm")
+}
+
+/// Nháp cho đến khi admin bấm Duyệt. Trợ lý chỉ đọc status approved.
+model ProductAttributes {
+  productId  String    @id
+  product    Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  occasions  String[]  @default([])
+  styles     String[]  @default([])
+  fit        String?
+  materials  String[]  @default([])
+  gender     String?
+  seasons    String[]  @default([])
+  status     String    @default("draft")
+  reviewedBy String?
+  reviewedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+/// Merchandising tay. Ưu tiên hơn đơn mua cùng và hàng mới.
+model ProductRelation {
+  id        String  @id @default(cuid())
+  productId String
+  relatedId String
+  position  Int     @default(0)
+  product   Product @relation("RelationFrom", fields: [productId], references: [id], onDelete: Cascade)
+  related   Product @relation("RelationTo", fields: [relatedId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, relatedId])
+  @@index([productId])
+}
+
+/// Null = không ghi chữ "bán chạy". Không có tỷ lệ mặc định.
+model RecommendationSettings {
+  id                  String @id @default("default")
+  bestsellerMinOrders Int?
+}
+
+/// Lookbook. Nháp không public. Không seed look mẫu.
+model Look {
+  id          String     @id @default(cuid())
+  title       String
+  slug        String     @unique
+  description String?
+  imageUrl    String?
+  isPublished Boolean    @default(false)
+  sortOrder   Int        @default(0)
+  items       LookItem[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+/// Quiz phong cách. Tắt mặc định. Không chứa tuổi hay cân nặng.
+model QuizSettings {
+  id      String  @id @default("default")
+  enabled Boolean @default(false)
+}
+
+model QuizQuestion {
+  id       String       @id @default(cuid())
+  prompt   String
+  position Int          @default(0)
+  isActive Boolean      @default(true)
+  options  QuizOption[]
+}
+
+model QuizOption {
+  id           String       @id @default(cuid())
+  questionId   String
+  question     QuizQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  label        String
+  position     Int          @default(0)
+  categorySlug String?
+  gender       String?
+  priceMax     Int?
+
+  @@index([questionId])
+}
+
+/// Combo. Không seed gói mẫu. Nháp không bán.
+model BundleSettings {
+  id             String  @id @default("default")
+  /// HIDE | RETAIL. Mặc định ẩn cả gói khi một món hết. RETAIL bán phần còn lại đúng giá lẻ.
+  outOfStockMode String  @default("HIDE")
+  /// Cộng mã giảm với giá combo. Mặc định không.
+  stackCoupon    Boolean @default(false)
+}
+
+model Bundle {
+  id          String       @id @default(cuid())
+  title       String
+  slug        String       @unique
+  /// FIXED | PERCENT
+  priceMode   String
+  priceVnd    Int?
+  percentOff  Int?
+  startsAt    DateTime?
+  endsAt      DateTime?
+  isPublished Boolean      @default(false)
+  items       BundleItem[]
+  cartItems   CartItem[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model BundleItem {
+  id        String  @id @default(cuid())
+  bundleId  String
+  bundle    Bundle  @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  position  Int     @default(0)
+
+  @@unique([bundleId, productId])
+  @@index([productId])
+}
+
+/// Điểm. Tắt mặc định. Không có tỷ lệ, hạng hay thưởng sẵn.
+model LoyaltySettings {
+  id                String  @id @default("default")
+  enabled           Boolean @default(false)
+  pointsPerAmount   Int?
+  amountVnd         Int?
+  /// COMPLETED | PAID. Null = không tích.
+  earnOn            String?
+  expireDays        Int?
+  redeemCapPerOrder Int?
+  redeemVndPerPoint Int?
+  referralPointsEach Int?
+}
+
+model LoyaltyAccount {
+  id           String          @id @default(cuid())
+  userId       String          @unique
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  referralCode String          @unique
+  entries      LoyaltyLedger[]
+  createdAt    DateTime        @default(now())
+}
+
+model LoyaltyLedger {
+  id             String         @id @default(cuid())
+  accountId      String
+  account        LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  orderId        String?
+  delta          Int
+  reason         String
+  idempotencyKey String         @unique
+  expiresAt      DateTime?
+  createdAt      DateTime       @default(now())
+
+  @@index([accountId])
+  @@index([orderId])
+}
+
+model LoyaltyTier {
+  id        String  @id @default(cuid())
+  name      String
+  minPoints Int
+  benefit   String?
+  position  Int     @default(0)
+}
+
+model Referral {
+  id             String   @id @default(cuid())
+  referrerUserId String
+  referredUserId String   @unique
+  orderId        String?  @unique
+  createdAt      DateTime @default(now())
+}
+
+model LookItem {
+  id        String  @id @default(cuid())
+  lookId    String
+  look      Look    @relation(fields: [lookId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  position  Int     @default(0)
+
+  @@index([lookId])
 }
 
 model ProductImage {
@@ -256,8 +452,12 @@ model CartItem {
   variantId String
   variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
   quantity  Int            @default(1)
+  /// Null = mua lẻ. Có giá trị = dòng thuộc combo; server tính lại giá lúc đặt.
+  bundleId  String?
+  bundle    Bundle?        @relation(fields: [bundleId], references: [id], onDelete: SetNull)
 
   @@unique([cartId, variantId])
+  @@index([bundleId])
 }
 
 model WishlistItem {
@@ -291,6 +491,12 @@ model Order {
   /// Null = phí chưa báo, không phải 0đ. Đơn cũ giữ số đã lưu.
   shippingFee     Int?
   discount        Int            @default(0)
+  /// Phần giảm của combo, đã nằm trong discount. 0 = không có combo.
+  bundleDiscount  Int            @default(0)
+  /// Điểm đã đổi trên đơn này, đã nằm trong discount. 0 = không đổi điểm.
+  loyaltyDiscount Int            @default(0)
+  /// Mã giới thiệu khách gửi. Null = không có. Chỉ xét khi điểm đang bật.
+  referralCode    String?
   total           Int
   receiptTokenHash String?
   paymentConfirmedAt DateTime?
@@ -309,6 +515,7 @@ model Order {
   items           OrderItem[]
   reviews         Review[]
   paymentAudits   PaymentAuditLog[]
+  paymentTransactions PaymentTransaction[]
   shipments       Shipment[]
   invoices        Invoice[]
   cancellation    OrderCancellation?
@@ -339,8 +546,21 @@ model Review {
   avatarUrl   String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  media     ReviewMedia[]
 
-  @@unique([userId, productId])
+  @@unique([orderId, productId])
+}
+
+model ReviewMedia {
+  id        String   @id @default(cuid())
+  reviewId  String
+  review    Review   @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  url       String
+  mime      String
+  kind      String
+  createdAt DateTime @default(now())
+
+  @@index([reviewId])
 }
 
 model OrderItem {
@@ -357,6 +577,8 @@ model OrderItem {
   /// Số lượng lấy từ NCC. Phần còn lại lấy từ kho riêng.
   supplierQty Int     @default(0)
   supplierId  String?
+  /// Combo đã áp lúc đặt. Null = giá lẻ.
+  bundleId    String?
 }
 
 model Coupon {
@@ -406,6 +628,13 @@ model SiteSettings {
   contactHours    String?
   /// Link Zalo. Null hoặc rỗng thì không hiện nút.
   zaloUrl         String?
+  /// Hiện "Còn N" khi tồn bán được <= ngưỡng. Null = không hiện số.
+  lowStockThreshold Int?
+  /// ID đo lường. Null = không tải script.
+  ga4MeasurementId  String?
+  metaPixelId       String?
+  tiktokPixelId     String?
+  clarityProjectId  String?
   socialInstagram String?
   socialFacebook  String?
   socialTiktok    String?
@@ -511,6 +740,58 @@ model PaymentSettings {
   bankAccountNumber   String?
   bankAccountName     String?
   bankBranch          String?
+  vietqrEnabled       Boolean @default(false)
+  vietqrMerchantId    String?
+  momoEnabled         Boolean @default(false)
+  momoPartnerCode     String?
+  zalopayEnabled      Boolean @default(false)
+  zalopayAppId        String?
+}
+
+/// Thử nghiệm A/B. enabled=false thì mọi khách thấy control.
+model Experiment {
+  key            String  @id
+  enabled        Boolean @default(false)
+  variants       String
+  trafficPercent Int     @default(50)
+}
+
+model MessageSettings {
+  id                   String  @id @default("default")
+  znsEnabled           Boolean @default(false)
+  cartReminderEnabled  Boolean @default(false)
+  reminderAfterHours   Int?
+  reminderMaxTimes     Int?
+}
+
+model NotificationLog {
+  id        String   @id @default(cuid())
+  orderId   String?
+  cartId    String?
+  channel   String
+  template  String
+  status    String
+  phoneMask String?
+  emailMask String?
+  detail    String?
+  createdAt DateTime @default(now())
+
+  @@index([orderId])
+  @@index([cartId])
+}
+
+model PaymentTransaction {
+  id            String   @id @default(cuid())
+  orderId       String
+  order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  provider      String
+  providerTxnId String
+  amount        Int
+  status        String
+  createdAt     DateTime @default(now())
+
+  @@unique([provider, providerTxnId])
+  @@index([orderId])
 }
 
 model PaymentAuditLog {
@@ -758,6 +1039,8 @@ model CrmSyncJob {
   id           String    @id @default(cuid())
   dedupKey     String    @unique
   kind         String
+  /// Đơn shop. Null với job khách theo SĐT đã có từ trước.
+  shopOrderId  String?
   payloadJson  String
   status       String
   retryCount   Int       @default(0)
@@ -766,6 +1049,9 @@ model CrmSyncJob {
   lastError    String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+
+  @@unique([shopOrderId, kind])
+  @@index([shopOrderId])
 }
 
 model EmailSettings {
@@ -983,6 +1269,74 @@ model SlugRedirect {
   @@index([toSlug])
 }
 
+/// Sự kiện tìm kiếm. Không lưu IP, user agent hay thông tin cá nhân.
+/// Dọn tay, giữ 90 ngày:
+/// DELETE FROM "SearchEvent" WHERE "createdAt" < now() - interval '90 days';
+model SearchEvent {
+  id          String   @id @default(cuid())
+  kind        String
+  query       String
+  normalized  String
+  parsedJson  String?
+  resultCount Int      @default(0)
+  targetSlug  String?
+  sessionKey  String?
+  createdAt   DateTime @default(now())
+
+  @@index([sessionKey, kind, createdAt])
+  @@index([createdAt])
+}
+
+/// Trợ lý web. Tắt và provider rỗng thì widget không hiện.
+model ChatSettings {
+  id                 String  @id @default("default")
+  enabled            Boolean @default(false)
+  provider           String  @default("")
+  sessionTokenBudget Int?
+  dailyTokenBudget   Int?
+  /// Trần chi phí mỗi ngày, cent USD. Null = chỉ dùng trần token.
+  dailyCostCapUsdCents Int?
+  ttlDays            Int     @default(30)
+  /// Hỏi nhu cầu và gợi ý theo thuộc tính đã duyệt. Mặc định tắt, trợ lý giữ cách trả lời cũ.
+  consultEnabled     Boolean @default(false)
+}
+
+model ChatSession {
+  id         String        @id @default(cuid())
+  userId     String?
+  tokenCount Int           @default(0)
+  expiresAt  DateTime
+  deletedAt  DateTime?
+  createdAt  DateTime      @default(now())
+  /// Slot nhu cầu đã khai. {} với phiên cũ.
+  profile    Json          @default("{}")
+  /// explore | recommend. Phiên cũ là explore.
+  stage      String        @default("explore")
+  messages   ChatMessage[]
+
+  @@index([expiresAt])
+}
+
+model ChatMessage {
+  id            String      @id @default(cuid())
+  sessionId     String
+  session       ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role          String
+  content       String
+  citationsJson String?
+  createdAt     DateTime    @default(now())
+
+  @@index([sessionId])
+}
+
+model ChatUsageDay {
+  id          String @id @default(cuid())
+  day         String @unique
+  tokens      Int    @default(0)
+  /// Nano-USD (1e-9 USD) đã tính từ usage của provider.
+  costNanoUsd Int    @default(0)
+}
+
 /// One purchase signal per order and channel. eventId is the order number.
 model AnalyticsEvent {
   id          String   @id @default(cuid())
@@ -994,4 +1348,120 @@ model AnalyticsEvent {
 
   @@unique([orderNumber, channel, eventName])
   @@index([eventId])
+}
+
+/// Thử đồ. Tắt mặc định. Không chứa URL nhà cung cấp hay giá.
+model TryOnSettings {
+  id             String @id @default("default")
+  enabled        Boolean @default(false)
+  provider       String  @default("mock")
+  dailyLimit     Int     @default(3)
+  ttlMinutes     Int     @default(15)
+  maxBytes       Int     @default(4000000)
+  consentVersion String  @default("try-on-1")
+}
+
+/// Job thử đồ. Không có khóa ngoại để xóa file không chặn dữ liệu sản phẩm.
+model TryOnJob {
+  id             String    @id @default(cuid())
+  userId         String
+  productId      String
+  variantId      String
+  provider       String
+  status         String
+  consentVersion String
+  purgeAt        DateTime
+  sourceName     String?
+  resultName     String?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([purgeAt])
+}
+
+/// Nội dung AI. Tắt mặc định. Không có khóa LLM.
+model AiContentSettings {
+  id         String  @id @default("default")
+  enabled    Boolean @default(false)
+  imageLabel String  @default("ảnh dựng AI")
+}
+
+/// Nháp không có khóa ngoại. Không ghi đè mô tả sản phẩm.
+model AiArtifact {
+  id         String    @id @default(cuid())
+  productId  String
+  kind       String
+  status     String    @default("draft")
+  title      String
+  body       String
+  reviewedBy String?
+  reviewedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([productId, status])
+  @@index([kind, status])
+}
+
+/// Link gian hàng / livestream. Tắt và để trống thì khối biến mất.
+model LiveLinkSettings {
+  id         String    @id @default("default")
+  enabled    Boolean   @default(false)
+  url        String    @default("")
+  label      String    @default("")
+  manualLive Boolean   @default(false)
+  liveUntil  DateTime?
+}
+
+/// Video UGC. Nháp không public. Không tính vào sao đánh giá.
+model UgcEmbed {
+  id         String   @id @default(cuid())
+  platform   String
+  url        String
+  productId  String
+  status     String   @default("draft")
+  rightsNote String   @default("")
+  posterUrl  String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([productId, status])
+}
+
+/// Đồng bộ tồn sàn. Tắt mặc định. Không chứa token.
+model ChannelSyncSettings {
+  id          String  @id @default("default")
+  enabled     Boolean @default(false)
+  stockSource String  @default("ledger")
+}
+
+model ChannelListing {
+  id            String   @id @default(cuid())
+  channel       String
+  channelSku    String
+  variantId     String
+  channelItemId String   @default("")
+  lastSyncedQty Int?
+  lastError     String?
+  createdAt     DateTime @default(now())
+
+  @@unique([channel, channelSku])
+  @@index([variantId])
+}
+
+model ChannelOrder {
+  id              String   @id @default(cuid())
+  channel         String
+  externalOrderId String
+  variantId       String
+  quantity        Int
+  createdAt       DateTime @default(now())
+
+  @@unique([channel, externalOrderId])
+}
+
+model InventorySyncJob {
+  id        String   @id @default(cuid())
+  channel   String
+  status    String
+  warning   String?
+  createdAt DateTime @default(now())
 }
