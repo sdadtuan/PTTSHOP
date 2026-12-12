@@ -73,6 +73,8 @@ if [ -z "${DEPLOY_BRANCH:-}" ]; then
   exit 1
 fi
 
+[ "$(id -u)" -eq 0 ] || die "Chạy bằng root: sudo ./deploy/update.sh"
+
 case "$DEPLOY_BRANCH" in
   *[!A-Za-z0-9._/-]*|"") die "DEPLOY_BRANCH không hợp lệ." ;;
 esac
@@ -96,11 +98,12 @@ if [ -z "$SERVICE_USER" ] || [ "$SERVICE_USER" = "root" ]; then
 fi
 
 PREV_SHA="$("${GIT[@]}" rev-parse HEAD)"
+umask 077
 if [ -n "$BACKUP_DIR" ]; then
-  if ! mkdir -p "$BACKUP_DIR" || [ ! -w "$BACKUP_DIR" ]; then
+  if ! mkdir -p "$BACKUP_DIR" || ! chmod 700 "$BACKUP_DIR" || [ ! -w "$BACKUP_DIR" ]; then
     die "Không ghi được BACKUP_DIR."
   fi
-elif mkdir -p /var/backups/pttshop 2>/dev/null && [ -w /var/backups/pttshop ]; then
+elif mkdir -p /var/backups/pttshop 2>/dev/null && chmod 700 /var/backups/pttshop 2>/dev/null && [ -w /var/backups/pttshop ]; then
   BACKUP_DIR=/var/backups/pttshop
 else
   BACKUP_DIR="${HOME}/pttshop-backups"
@@ -109,44 +112,79 @@ else
   fi
 fi
 TS="$(date +%Y%m%d-%H%M%S)"
-db_kind="$(
+read_db_kind() {
   set +x
+  set +e
+  unset DATABASE_URL
   set -a
   # shellcheck disable=SC1091
   [ ! -f .env ] || . ./.env
   set +a
-  case "${DATABASE_URL:-}" in
+  if [ ! -f .env ] || ! grep -E -q '^[[:space:]]*(export[[:space:]]+)?DATABASE_URL=' .env; then
+    printf unread
+    return 0
+  fi
+  if [ -z "${DATABASE_URL+x}" ]; then
+    printf unread
+    return 0
+  fi
+  case "$DATABASE_URL" in
     postgres://*|postgresql://*) printf postgres ;;
-    *) printf other ;;
+    ""|file:*) printf sqlite ;;
+    *) printf weird ;;
   esac
-)"
+}
+db_kind="$(read_db_kind)" || db_kind="unread"
+case "$db_kind" in
+  postgres) ;;
+  sqlite)
+    if [ ! -f "$DB_PATH" ]; then
+      die "Không thấy file SQLite để sao lưu."
+    fi
+    ;;
+  unread) die "Không đọc được DATABASE_URL." ;;
+  *) die "DATABASE_URL không dùng được. Dừng." ;;
+esac
 if [ "$db_kind" = "postgres" ]; then
   if ! command -v pg_dump >/dev/null 2>&1 || ! command -v pg_restore >/dev/null 2>&1; then
     die "Thiếu pg_dump hoặc pg_restore."
   fi
-  BACKUP="${BACKUP_DIR}/pg-${TS}.dump"
-  (
+  dump="${BACKUP_DIR}/pg-${TS}.dump"
+  if ! (
+    umask 077
     set +x
+    unset DATABASE_URL
     set -a
     # shellcheck disable=SC1091
     [ ! -f .env ] || . ./.env
     set +a
-    pg_dump --format=custom --no-owner -f "$BACKUP" "$DATABASE_URL"
-  )
-  if ! pg_restore -l "$BACKUP" >/dev/null; then
+    pg_dump --format=custom --no-owner -f "$dump" "$DATABASE_URL"
+  ); then
+    rm -f "$dump"
+    die "pg_dump lỗi. Dừng trước khi đổi mã."
+  fi
+  if [ ! -s "$dump" ]; then
+    rm -f "$dump"
+    die "Bản sao lưu Postgres rỗng. Dừng trước khi đổi mã."
+  fi
+  if ! pg_restore -l "$dump" >/dev/null; then
+    rm -f "$dump"
     die "pg_restore -l không đọc được bản sao lưu. Dừng trước khi đổi mã."
   fi
+  BACKUP="$dump"
   echo "Đã sao lưu ${BACKUP} (pg_restore -l đọc được)."
 else
   if ! command -v sqlite3 >/dev/null 2>&1; then
     die "Thiếu sqlite3. Cài bằng: sudo apt-get install -y sqlite3"
   fi
-  BACKUP="${BACKUP_DIR}/prod-${TS}.db"
-  sqlite3 "$DB_PATH" ".backup '${BACKUP}'"
-  INTEGRITY="$(sqlite3 "$BACKUP" "PRAGMA integrity_check;")"
+  sqlite_backup="${BACKUP_DIR}/prod-${TS}.db"
+  sqlite3 "$DB_PATH" ".backup '${sqlite_backup}'"
+  INTEGRITY="$(sqlite3 "$sqlite_backup" "PRAGMA integrity_check;")"
   if [ "$INTEGRITY" != "ok" ]; then
+    rm -f "$sqlite_backup"
     die "integrity_check của bản sao lưu không phải ok. Dừng trước khi đổi mã."
   fi
+  BACKUP="$sqlite_backup"
   sha256sum "$BACKUP" | tee "${BACKUP}.sha256" >/dev/null
   echo "Đã sao lưu ${BACKUP} (integrity_check=ok)."
 fi
@@ -179,11 +217,15 @@ fi
 
 baseline_code=0
 baseline_out="$(sudo -u "$SERVICE_USER" bash -lc 'cd /var/www/pttshop && set +x && set -a && { [ ! -f .env ] || . ./.env; } && set +a && npx prisma migrate status' 2>&1)" || baseline_code=$?
-if printf '%s\n' "$baseline_out" | grep -E -q 'have failed|not found locally|P1001|P3009|P3018'; then
+if grep -E -q 'have failed|not found locally|P1001|P3009|P3018' <<< "$baseline_out"; then
   die "prisma migrate status báo migration lỗi hoặc lịch sử lệch. Dừng trước khi migrate."
 fi
-if [ "$baseline_code" -ne 0 ] && ! printf '%s\n' "$baseline_out" | grep -q 'have not yet been applied'; then
+if [ "$baseline_code" -ne 0 ] && ! grep -q 'have not yet been applied' <<< "$baseline_out"; then
   die "prisma migrate status không xác nhận được baseline. Dừng trước khi migrate."
+fi
+pending="$(awk '/have not yet been applied/{p=1; next} p && /^To apply/{exit} p && NF{print}' <<< "$baseline_out")"
+if grep -qx '20261124160000_postgres_baseline' <<< "$pending"; then
+  die "Cơ sở dữ liệu chưa có lịch sử migration"
 fi
 echo "prisma migrate status chấp nhận lịch sử migration."
 
