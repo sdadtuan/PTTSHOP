@@ -24,6 +24,7 @@ rollback_hint() {
       *.dump)
         echo "Cơ sở dữ liệu Postgres về bản sao lưu vừa tạo (script không tự chạy):"
         echo "  sudo systemctl stop pttshop"
+        echo "  Nạp .env trước khi pg_restore, không in giá trị: set +x && set -a && . ./.env && set +a"
         echo "  pg_restore --clean --if-exists --no-owner --dbname \"\$DATABASE_URL\" ${BACKUP}"
         echo "  sudo systemctl start pttshop"
         ;;
@@ -98,6 +99,7 @@ if [ -z "$SERVICE_USER" ] || [ "$SERVICE_USER" = "root" ]; then
 fi
 
 PREV_SHA="$("${GIT[@]}" rev-parse HEAD)"
+old_umask="$(umask)"
 umask 077
 if [ -n "$BACKUP_DIR" ]; then
   if ! mkdir -p "$BACKUP_DIR" || ! chmod 700 "$BACKUP_DIR" || [ ! -w "$BACKUP_DIR" ]; then
@@ -118,8 +120,17 @@ read_db_kind() {
   unset DATABASE_URL
   set -a
   # shellcheck disable=SC1091
-  [ ! -f .env ] || . ./.env
+  if [ -f .env ]; then
+    . ./.env 2>/dev/null
+    source_status=$?
+  else
+    source_status=0
+  fi
   set +a
+  if [ "$source_status" -ne 0 ]; then
+    printf unread
+    return 0
+  fi
   if [ ! -f .env ] || ! grep -E -q '^[[:space:]]*(export[[:space:]]+)?DATABASE_URL=' .env; then
     printf unread
     return 0
@@ -188,6 +199,7 @@ else
   sha256sum "$BACKUP" | tee "${BACKUP}.sha256" >/dev/null
   echo "Đã sao lưu ${BACKUP} (integrity_check=ok)."
 fi
+umask "$old_umask"
 
 "${GIT[@]}" fetch origin "+refs/heads/${DEPLOY_BRANCH}:refs/remotes/origin/${DEPLOY_BRANCH}"
 remote_sha="$("${GIT[@]}" rev-parse "origin/${DEPLOY_BRANCH}")"
