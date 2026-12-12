@@ -300,7 +300,8 @@ export function answerChat(input: {
     };
   }
 
-  if (input.consultEnabled) {
+  const pricePattern = /giá|bao nhiêu|tồn|còn hàng|còn không/i;
+  if (input.consultEnabled && !pricePattern.test(message)) {
     const consult = consultReply({
       message,
       profile: readConsultProfile(input.consultProfile),
@@ -321,7 +322,7 @@ export function answerChat(input: {
     }
   }
 
-  if (/giá|bao nhiêu|tồn|còn hàng|còn không/i.test(message)) {
+  if (pricePattern.test(message)) {
     const found = findProduct(input.catalog, message, input.contextProductId, input.contextProductSlug);
     if (found.kind === "many") return clarifyProducts(found.products, "get_product");
     return productAnswer(found.kind === "one" ? found.product : undefined, /tồn|còn hàng|còn không/i.test(message));

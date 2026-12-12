@@ -164,11 +164,12 @@ export function ChatWidget({ consultEnabled = false }: { consultEnabled?: boolea
     field.style.height = `${Math.min(field.scrollHeight, 96)}px`;
   }
 
-  async function send(message: string, echo: boolean) {
+  async function send(message: string, echo: boolean, options?: { consult?: boolean }) {
     const text = message.trim().slice(0, CHAT_LIMIT);
     const current = parseChatStored(chatStoreSnapshot());
     if (!text || busyRef.current) return;
     busyRef.current = true;
+    const fromConsult = options?.consult === true;
     const at = nowIso();
     const turns = current.turns.filter((turn) => turn.role !== "error");
     setDraft("");
@@ -178,6 +179,7 @@ export function ChatWidget({ consultEnabled = false }: { consultEnabled?: boolea
       ...current,
       opened: true,
       retry: text,
+      stylistPending: fromConsult ? false : current.stylistPending,
       turns: echo ? [...turns, { role: "user", text, at }] : turns,
     });
     try {
@@ -187,7 +189,7 @@ export function ChatWidget({ consultEnabled = false }: { consultEnabled?: boolea
         body: JSON.stringify({
           ...(current.sessionId ? { sessionId: current.sessionId } : {}),
           message: text,
-          ...(current.stylistPending ? { stylist: true } : {}),
+          ...(current.stylistPending && !fromConsult ? { stylist: true } : {}),
           ...(productSlug ? { contextProductSlug: productSlug } : {}),
         }),
       });
@@ -312,7 +314,7 @@ export function ChatWidget({ consultEnabled = false }: { consultEnabled?: boolea
                   <Chip label="Hỏi giá" onClick={() => void send(priceChipMessage(false), true)} />
                 )}
                 <Chip label="Tư vấn size" onClick={() => void send(SIZE_CHIP_MESSAGE, true)} />
-                {consultEnabled ? <Chip label="Tư vấn giúp mình" onClick={() => void send("Tư vấn giúp mình", true)} /> : null}
+                {consultEnabled ? <Chip label="Tư vấn giúp mình" onClick={() => void send("Tư vấn giúp mình", true, { consult: true })} /> : null}
                 {productSlug ? null : (
                   <Chip
                     label="Tra đơn"
@@ -335,7 +337,7 @@ export function ChatWidget({ consultEnabled = false }: { consultEnabled?: boolea
                     </button>
                   </div>
                 ) : turn.role === "assistant" ? (
-                  <AssistantText text={turn.text} intent={turn.intent} chips={turn.chips} cards={turn.cards} zaloHref={zaloHref} onChip={(label) => void send(label, true)} />
+                  <AssistantText text={turn.text} intent={turn.intent} chips={turn.chips} cards={turn.cards} zaloHref={zaloHref} onChip={(label) => void send(label, true, { consult: turn.intent?.startsWith("consult_") === true })} />
                 ) : (
                   <p><ChatText text={turn.text} /></p>
                 )}
