@@ -11,6 +11,7 @@ export default function ChatAdminPage() {
   const [dailyTokenBudget, setDailyTokenBudget] = useState("");
   const [dailyCostCapUsdCents, setDailyCostCapUsdCents] = useState("");
   const [stylistButtonEnabled, setStylistButtonEnabled] = useState(false);
+  const [consultEnabled, setConsultEnabled] = useState(false);
   const [keys, setKeys] = useState({ openai: false, gemini: false, anthropic: false });
 
   async function load() {
@@ -26,6 +27,7 @@ export default function ChatAdminPage() {
     setDailyTokenBudget(data.dailyTokenBudget == null ? "" : String(data.dailyTokenBudget));
     setDailyCostCapUsdCents(data.dailyCostCapUsdCents == null ? "" : String(data.dailyCostCapUsdCents));
     setStylistButtonEnabled(data.stylistButtonEnabled === true);
+    setConsultEnabled(data.consultEnabled === true);
     setKeys(data.keys || { openai: false, gemini: false, anthropic: false });
   }
 
@@ -41,6 +43,7 @@ export default function ChatAdminPage() {
         dailyTokenBudget: dailyTokenBudget.trim() ? Number(dailyTokenBudget) : null,
         dailyCostCapUsdCents: dailyCostCapUsdCents.trim() ? Number(dailyCostCapUsdCents) : null,
         stylistButtonEnabled,
+        consultEnabled,
       }),
     });
     if (!res.ok) {
@@ -59,6 +62,11 @@ export default function ChatAdminPage() {
           <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
           Bật trợ lý
         </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={consultEnabled} onChange={(event) => setConsultEnabled(event.target.checked)} data-testid="consult-enabled" />
+          Bật hỏi nhu cầu và gợi ý
+        </label>
+        <p className="text-xs text-neutral-500">Mặc định tắt. Khi tắt, trợ lý trả lời như hiện tại.</p>
         <label className="block text-sm">
           Provider
           <select

@@ -15,6 +15,7 @@ export const chatSettingsBodySchema = z.object({
   dailyTokenBudget: z.number().int().positive().nullable().optional(),
   dailyCostCapUsdCents: z.number().int().positive().max(1_000_000).nullable().optional(),
   stylistButtonEnabled: stylistButtonField,
+  consultEnabled: z.boolean().optional(),
 });
 
 export async function GET(req: Request) {
@@ -29,6 +30,7 @@ export async function GET(req: Request) {
       dailyTokenBudget: row?.dailyTokenBudget ?? null,
       dailyCostCapUsdCents: row?.dailyCostCapUsdCents ?? null,
       stylistButtonEnabled: row?.stylistButtonEnabled === true,
+      consultEnabled: row?.consultEnabled === true,
       keys: {
         openai: providerReady("openai"),
         gemini: providerReady("gemini"),
@@ -51,10 +53,11 @@ export async function PUT(req: Request) {
       dailyTokenBudget: body.dailyTokenBudget ?? null,
       dailyCostCapUsdCents: body.dailyCostCapUsdCents ?? null,
       ...stylistButtonPatch(body.stylistButtonEnabled),
+      ...(typeof body.consultEnabled === "boolean" ? { consultEnabled: body.consultEnabled } : {}),
     };
     const row = await prisma.chatSettings.upsert({
       where: { id: "default" },
-      create: { id: "default", ...fields },
+      create: { id: "default", consultEnabled: false, ...fields },
       update: fields,
     });
     return jsonOk({
@@ -62,6 +65,7 @@ export async function PUT(req: Request) {
       provider: row.provider,
       dailyCostCapUsdCents: row.dailyCostCapUsdCents,
       stylistButtonEnabled: row.stylistButtonEnabled === true,
+      consultEnabled: row.consultEnabled === true,
     });
   } catch (err) {
     return handleApiError(err);
