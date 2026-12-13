@@ -30,6 +30,7 @@ import {
   summarizeVariants,
 } from "@/lib/admin-product-summary";
 import { SALE_STATUS_LABEL, type SaleStatus } from "@/lib/catalog-visibility";
+import { storedSizeChartIsValid } from "@/lib/catalog/size-chart";
 import { formatVnd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +53,7 @@ type Product = {
   isBestSeller: boolean;
   saleStatus?: SaleStatus;
   isDemo?: boolean;
+  sizeChartJson?: string | null;
   category?: { name: string } | null;
   variants: {
     id: string;
@@ -80,6 +82,7 @@ export default function AdminProductsPage() {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<"ALL" | SaleStatus>("ALL");
   const [demo, setDemo] = useState<"ALL" | "DEMO" | "REAL">("ALL");
+  const [sizeGap, setSizeGap] = useState<"ALL" | "MISSING">("ALL");
   const [page, setPage] = useState(1);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -132,6 +135,7 @@ export default function AdminProductsPage() {
       if (status !== "ALL" && (p.saleStatus || "SELLING") !== status) return false;
       if (demo === "DEMO" && !p.isDemo) return false;
       if (demo === "REAL" && p.isDemo) return false;
+      if (sizeGap === "MISSING" && storedSizeChartIsValid(p.sizeChartJson)) return false;
       if (!query) return true;
       return (
         p.name.toLowerCase().includes(query) ||
@@ -139,7 +143,7 @@ export default function AdminProductsPage() {
         (p.category?.name || "").toLowerCase().includes(query)
       );
     });
-  }, [products, q, status, demo]);
+  }, [products, q, status, demo, sizeGap]);
 
   const paged = paginate(filtered, page, 8);
 
@@ -298,7 +302,7 @@ export default function AdminProductsPage() {
       />
 
       <AdminCard className="mb-4">
-        <div className="grid gap-3 sm:grid-cols-[1fr_220px_180px]">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_200px_160px_180px]">
           <AdminInput
             label="Tìm kiếm"
             value={q}
@@ -332,6 +336,17 @@ export default function AdminProductsPage() {
             <option value="ALL">Tất cả</option>
             <option value="DEMO">Chỉ demo</option>
             <option value="REAL">Không demo</option>
+          </AdminSelect>
+          <AdminSelect
+            label="Bảng size"
+            value={sizeGap}
+            onChange={(e) => {
+              setSizeGap(e.target.value as "ALL" | "MISSING");
+              setPage(1);
+            }}
+          >
+            <option value="ALL">Tất cả</option>
+            <option value="MISSING">Thiếu bảng size</option>
           </AdminSelect>
         </div>
       </AdminCard>
@@ -551,6 +566,11 @@ export default function AdminProductsPage() {
                                 {p.name}
                               </Link>
                               {p.isDemo ? <AdminBadge tone="pending">Demo</AdminBadge> : null}
+                              {!storedSizeChartIsValid(p.sizeChartJson) ? (
+                                <span data-testid="missing-size-chart">
+                                  <AdminBadge tone="pending">Thiếu bảng size</AdminBadge>
+                                </span>
+                              ) : null}
                             </div>
                             <p className="truncate text-xs text-[var(--admin-text-muted)]">
                               {p.slug}
