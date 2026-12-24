@@ -44,6 +44,8 @@ import {
   type EditorMedia,
 } from "./editor-state";
 import { PdpTabFields } from "./pdp-tab-fields";
+import { AdvisoryFields } from "./advisory-fields";
+import { SIZE_CHART_EDIT_NOTE, SIZE_CHART_REQUIRED_MESSAGE, sizeChartIsValid, storedSizeChartIsValid } from "@/lib/catalog/size-chart";
 import {
   DEFAULT_SHIPPING_BULLETS,
   defaultDetailBullets,
@@ -135,6 +137,7 @@ export function ProductEditor({ productId }: { productId?: string }) {
   const [colors, setColors] = useState<EditorColor[]>(isNew ? [defaultColor()] : []);
   const [savedSlug, setSavedSlug] = useState("");
   const [tabs, setTabs] = useState<PdpTabDraft>(() => draftFromProduct({}, [...DEFAULT_SHIPPING_BULLETS]));
+  const [storedSizeMissing, setStoredSizeMissing] = useState(false);
   const [siteShipping, setSiteShipping] = useState<string[]>([...DEFAULT_SHIPPING_BULLETS]);
   const siteShippingRef = useRef(siteShipping);
   // other products' slugs → live "already used" hint (server makes the final slug unique too)
@@ -160,6 +163,7 @@ export function ProductEditor({ productId }: { productId?: string }) {
     setMedia(mediaFromApi(p));
     setColors(colorsFromApi(p));
     setTabs(draftFromProduct(p, site));
+    setStoredSizeMissing(!storedSizeChartIsValid(p.sizeChartJson));
   }
 
   useEffect(() => {
@@ -339,6 +343,11 @@ export function ProductEditor({ productId }: { productId?: string }) {
     if (local.length) {
       setIssues(local);
       toast(local[0], "error");
+      return;
+    }
+    if (!sizeChartIsValid(tabPayload(tabs).sizeChart)) {
+      setError(`${SIZE_CHART_REQUIRED_MESSAGE} ${SIZE_CHART_EDIT_NOTE}`);
+      toast(SIZE_CHART_REQUIRED_MESSAGE, "error");
       return;
     }
     setSaving(true);
@@ -613,6 +622,11 @@ export function ProductEditor({ productId }: { productId?: string }) {
           <p className="mb-4 text-xs text-[var(--admin-text-muted)]">
             Sản phẩm chưa chỉnh vẫn hiện đúng nội dung hiện tại. Chỉ những phần bạn sửa mới được lưu riêng.
           </p>
+          {storedSizeMissing || isNew ? (
+            <p className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950" data-testid="pe-size-required">
+              {SIZE_CHART_REQUIRED_MESSAGE} {SIZE_CHART_EDIT_NOTE}
+            </p>
+          ) : null}
           <PdpTabFields
             draft={tabs}
             fit={info.fit}
@@ -621,6 +635,16 @@ export function ProductEditor({ productId }: { productId?: string }) {
             onChange={setTabs}
           />
         </AdminCard>
+
+        {productId ? (
+          <AdminCard>
+            <h2 className="mb-1 font-semibold">Thuộc tính tư vấn</h2>
+            <p className="mb-4 text-xs text-[var(--admin-text-muted)]">
+              AI đề xuất chỉ tạo nháp từ tên, mô tả và danh mục. Không tự duyệt.
+            </p>
+            <AdvisoryFields productId={productId} />
+          </AdminCard>
+        ) : null}
 
         <AdminCard>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">

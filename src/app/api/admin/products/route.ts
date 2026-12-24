@@ -3,6 +3,8 @@ import { handleApiError, jsonError, jsonOk } from "@/lib/api";
 import { enforceAdmin } from "@/lib/rbac-access";
 import { prisma } from "@/lib/prisma";
 import { resolveProductSlug, saveProductFull } from "@/lib/product-save";
+import { assertSizeChartForWrite } from "@/lib/catalog/size-chart";
+import { sizeChartToJson, type SizeChart } from "@/lib/pdp-tabs";
 
 export async function GET(req: Request) {
   try {
@@ -61,6 +63,7 @@ const createSchema = z.object({
   isFeatured: z.boolean().optional(),
   isNew: z.boolean().optional(),
   isBestSeller: z.boolean().optional(),
+  sizeChart: z.unknown().optional(),
   images: z
     .array(
       z.object({
@@ -80,6 +83,7 @@ export async function POST(req: Request) {
   try {
     await enforceAdmin(req);
     const body = createSchema.parse(await req.json());
+    assertSizeChartForWrite(null, body.sizeChart, true);
     const slug = await resolveProductSlug(prisma, { slug: body.slug, name: body.name });
 
     const product = await prisma.product.create({
@@ -94,6 +98,7 @@ export async function POST(req: Request) {
         isFeatured: body.isFeatured ?? false,
         isNew: body.isNew ?? false,
         isBestSeller: body.isBestSeller ?? false,
+        sizeChartJson: sizeChartToJson(body.sizeChart as SizeChart),
         images: {
           create: body.images.map((img, i) => ({
             url: img.url,
@@ -133,16 +138,24 @@ const patchSchema = z.object({
   isNew: z.boolean().optional(),
   isBestSeller: z.boolean().optional(),
   gender: z.enum(["MALE", "FEMALE", "UNISEX"]).optional(),
+  sizeChart: z.unknown().optional(),
 });
 
 export async function PATCH(req: Request) {
   try {
     await enforceAdmin(req);
     const body = patchSchema.parse(await req.json());
-    const { id, ...data } = body;
+    const existing = await prisma.product.findUnique({ where: { id: body.id }, select: { sizeChartJson: true } });
+    if (!existing) return jsonError("Không tìm thấy sản phẩm", 404);
+    const provided = Object.prototype.hasOwnProperty.call(body, "sizeChart");
+    assertSizeChartForWrite(existing.sizeChartJson, body.sizeChart, provided);
+    const { id, sizeChart, ...data } = body;
     const product = await prisma.product.update({
       where: { id },
-      data,
+      data: {
+        ...data,
+        ...(provided ? { sizeChartJson: sizeChartToJson(sizeChart as SizeChart) } : {}),
+      },
     });
     return jsonOk({ product });
   } catch (err) {
@@ -172,7 +185,14 @@ export async function DELETE(req: Request) {
 export async function PUT(req: Request) {
   try {
     await enforceAdmin(req);
-    const result = await saveProductFull(prisma, await req.json());
+    const raw = await req.json();
+    const existing = raw && typeof raw === "object" && raw.id
+      ? await prisma.product.findUnique({ where: { id: String(raw.id) }, select: { sizeChartJson: true } })
+      : null;
+    if (raw && typeof raw === "object" && raw.id && !existing) return jsonError("Không tìm thấy sản phẩm", 404);
+    const provided = !raw?.id || Object.prototype.hasOwnProperty.call(raw, "sizeChart");
+    assertSizeChartForWrite(existing?.sizeChartJson, raw?.sizeChart, Boolean(raw?.id) ? provided : true);
+    const result = await saveProductFull(prisma, raw);
     const product = await prisma.product.findUnique({
       where: { id: result.productId },
       include: {
