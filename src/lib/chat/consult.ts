@@ -7,7 +7,15 @@ export type ConsultProduct = {
   forSale: boolean;
   imageUrl?: string | null;
   variants?: { color: string; size: string; price: number; stock: number; purchasable?: boolean }[];
-  advisoryDetail?: { status: string; occasions: string[]; styles: string[]; materials: string[]; fit?: string | null } | null;
+  advisoryDetail?: {
+    status: string;
+    occasions: string[];
+    styles: string[];
+    materials: string[];
+    fit?: string | null;
+    gender?: string | null;
+    seasons?: string[];
+  } | null;
 };
 
 export type ConsultProfile = {
@@ -18,6 +26,7 @@ export type ConsultProfile = {
   budgetMin?: number;
   budgetMax?: number;
   size?: string;
+  gender?: "male" | "female";
   asks?: number;
   lastPrice?: number;
 };
@@ -72,6 +81,7 @@ export function readConsultProfile(value: unknown): ConsultProfile {
   if (typeof raw.budgetMin === "number") profile.budgetMin = raw.budgetMin;
   if (typeof raw.budgetMax === "number") profile.budgetMax = raw.budgetMax;
   if (typeof raw.size === "string" && /^(XXL|XL|XS|S|M|L)$/.test(raw.size)) profile.size = raw.size;
+  if (raw.gender === "male" || raw.gender === "female") profile.gender = raw.gender;
   if (typeof raw.asks === "number" && raw.asks >= 0) profile.asks = Math.floor(raw.asks);
   if (typeof raw.lastPrice === "number") profile.lastPrice = raw.lastPrice;
   return profile;
@@ -82,6 +92,8 @@ function extract(message: string): Partial<ConsultProfile> {
   const next: Partial<ConsultProfile> = {};
   if (/lam qua|tang qua|\btang\b/.test(text)) next.recipient = "gift";
   else if (/cho minh|cho toi/.test(text)) next.recipient = "self";
+  if (/\bnam\b/.test(text) && !/\bnu\b/.test(text)) next.gender = "male";
+  else if (/\bnu\b/.test(text) && !/\bnam\b/.test(text)) next.gender = "female";
   if (/di lam/.test(text)) next.occasion = "work";
   else if (/di choi/.test(text)) next.occasion = "play";
   else if (/\btap\b|the thao/.test(text)) next.occasion = "sport";
@@ -185,6 +197,14 @@ function rank(catalog: ConsultProduct[], profile: ConsultProfile, cheaperThan?: 
     }
     if (profile.color && profile.color !== "any") score += 2;
     if (profile.size) score += 2;
+    if (profile.gender) {
+      const gender = product.advisoryDetail?.status === "approved" ? product.advisoryDetail.gender : null;
+      const named = fold(product.name);
+      const inferred = gender === "male" || gender === "female" || gender === "unisex"
+        ? gender
+        : /\bnu\b/.test(named) ? "female" : /\bnam\b/.test(named) ? "male" : null;
+      if (inferred && inferred !== "unisex" && inferred !== profile.gender) return [];
+    }
     return [{ product, ...matched, score, full }];
   });
   const byRank = (a: { score: number; price: number }, b: { score: number; price: number }) => b.score - a.score || a.price - b.price;

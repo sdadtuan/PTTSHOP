@@ -3,6 +3,7 @@ import { maskEmail, maskPhone } from "@/lib/notify/policy";
 import { phonesMatch } from "@/lib/phone";
 import type { ShopProfile } from "@/lib/shop/profile";
 import { consultReply, readConsultProfile, type ConsultCard, type ConsultProduct, type ConsultProfile } from "@/lib/chat/consult";
+import { asksOutfit, asksSizeChoice, isClearCatalogAsk, recommendProducts } from "@/lib/chat/recommend";
 
 export const SAFETY_SESSION_TOKENS = 4000;
 export const SAFETY_DAY_TOKENS = 20000;
@@ -91,14 +92,48 @@ function publicProducts(catalog: ChatCatalog) {
   return catalog.products.filter((item) => item.forSale && !item.isDemo && item.stock > 0);
 }
 
-/** "size" phải là một từ. "cao"/"nặng" chỉ khi có số đo, không ăn "Oversize" hay "cao cấp". */
-function asksSize(message: string) {
-  if (/\bsize\b/i.test(message)) return true;
-  const text = message.toLowerCase();
-  if (/chiều cao|cân nặng|số đo/.test(text)) return true;
-  if (/cao\s*\d/.test(text)) return true;
-  if (/nặng\s*\d/.test(text)) return true;
-  return false;
+/** Chỉ vào nhánh size khi khách hỏi chọn size. Chiều cao trong câu phối đồ không tính. */
+function asksSize(message: string, stylist?: boolean) {
+  if (!asksSizeChoice(message)) return false;
+  if ((stylist === true || asksOutfit(message, stylist)) && !/\bsize\b/i.test(message)) return false;
+  return true;
+}
+
+function outfitAnswer(message: string, catalog: ChatCatalog): ChatAnswer {
+  const cards = recommendProducts(message, catalog, { outfit: true, limit: 4 });
+  if (cards.length === 0) {
+    return { text: "Mình chưa thấy món đang bán khớp để phối.", citations: [], tool: "suggest_outfit", intent: "consult_none", cards: [] };
+  }
+  const work = /đi làm/i.test(message);
+  return {
+    text: work
+      ? `Mình gợi ý phối đồ đi làm: ${cards.map((card) => card.name).join(", ")}.`
+      : `Mình gợi ý phối: ${cards.map((card) => card.name).join(", ")}.`,
+    citations: cards.map((card) => ({ source: "product", detail: `${card.slug} price=${card.price}` })),
+    tool: "suggest_outfit",
+    intent: "consult_recommend",
+    cards,
+  };
+}
+
+function clearAskAnswer(message: string, catalog: ChatCatalog): ChatAnswer {
+  const cards = recommendProducts(message, catalog, { limit: 4 });
+  if (cards.length === 0) {
+    return {
+      text: "Shop chưa có sản phẩm đang bán khớp câu hỏi này.",
+      citations: [],
+      tool: "consult",
+      intent: "consult_none",
+      cards: [],
+    };
+  }
+  return {
+    text: cards.length === 1 ? "Shop đang bán 1 mẫu khớp câu hỏi." : `Shop đang bán ${cards.length} mẫu khớp câu hỏi.`,
+    citations: cards.map((card) => ({ source: "product", detail: `${card.slug} price=${card.price}` })),
+    tool: "consult",
+    intent: "consult_recommend",
+    cards,
+  };
 }
 
 const STOP_WORDS = new Set([
@@ -250,7 +285,7 @@ export function answerChat(input: {
     };
   }
 
-  if (asksSize(message)) {
+  if (asksSize(message, input.stylist)) {
     const found = findProduct(input.catalog, message, input.contextProductId, input.contextProductSlug);
     if (found.kind === "many") return clarifyProducts(found.products, "suggest_size");
     const product = found.kind === "one" ? found.product : undefined;
@@ -287,17 +322,12 @@ export function answerChat(input: {
     };
   }
 
-  if (input.stylist === true || /phối|outfit|mặc cùng/i.test(message)) {
-    const found = findProduct(input.catalog, message, input.contextProductId, input.contextProductSlug);
-    const self = found.kind === "one" ? found.product : undefined;
-    const picks = publicProducts(input.catalog).filter((item) => item.id !== self?.id).slice(0, 3);
-    if (picks.length === 0) return { text: UNKNOWN, citations: [], tool: "suggest_outfit", intent: "answer" };
-    return {
-      text: `Có thể phối với ${picks.map((item) => item.name).join(", ")}.`,
-      citations: picks.map((item) => ({ source: "product", detail: item.slug })),
-      tool: "suggest_outfit",
-      intent: "answer",
-    };
+  if (asksOutfit(message, input.stylist)) {
+    return outfitAnswer(message, input.catalog);
+  }
+
+  if (isClearCatalogAsk(message)) {
+    return clearAskAnswer(message, input.catalog);
   }
 
   const pricePattern = /giá|bao nhiêu|tồn|còn hàng|còn không/i;

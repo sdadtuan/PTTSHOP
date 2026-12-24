@@ -50,19 +50,45 @@ function offersForbidden(text: string) {
 }
 
 /** Câu LLM chỉ được giữ khi mọi số và size đã có trong dữ liệu tool. */
-export function validateLlmReply(reply: string, allowed: string) {
+export function validateLlmReply(
+  reply: string,
+  allowed: string,
+  options?: { catalogText?: string; allowNatural?: boolean },
+) {
   const text = maskChatText(reply).trim();
   if (!text) return { ok: false as const, reason: "empty" };
   if (leaks(text) || offersForbidden(text)) return { ok: false as const, reason: "policy" };
-  const allowedNumbers = new Set(numbers(allowed));
+  const source = options?.allowNatural ? `${allowed}\n${options.catalogText || ""}` : allowed;
+  const allowedNumbers = new Set(numbers(source));
   const extra = numbers(text).find((item) => !allowedNumbers.has(item));
   if (extra) return { ok: false as const, reason: "number" };
-  const allowedSizes = new Set(sizes(allowed));
+  const allowedSizes = new Set(sizes(source));
   const extraSize = sizes(text).find((item) => !allowedSizes.has(item));
   if (extraSize) return { ok: false as const, reason: "size" };
-  const keptMoney = new Set(moneyAmounts(text));
-  if (moneyAmounts(allowed).some((amount) => !keptMoney.has(amount))) return { ok: false as const, reason: "number" };
-  const keptUrls = new Set(urls(text));
-  if (urls(allowed).some((url) => !keptUrls.has(url))) return { ok: false as const, reason: "link" };
+  if (!options?.allowNatural) {
+    const keptMoney = new Set(moneyAmounts(text));
+    if (moneyAmounts(allowed).some((amount) => !keptMoney.has(amount))) return { ok: false as const, reason: "number" };
+    const keptUrls = new Set(urls(text));
+    if (urls(allowed).some((url) => !keptUrls.has(url))) return { ok: false as const, reason: "link" };
+  } else {
+    const catalogMoney = new Set(moneyAmounts(source));
+    const invented = moneyAmounts(text).find((amount) => !catalogMoney.has(amount));
+    if (invented) return { ok: false as const, reason: "number" };
+  }
   return { ok: true as const, text };
+}
+
+export function parseCatalogReply(raw: string) {
+  const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try {
+    const parsed = JSON.parse(trimmed) as { text?: unknown; productSlugs?: unknown };
+    const text = typeof parsed.text === "string" ? parsed.text.trim() : "";
+    const productSlugs = Array.isArray(parsed.productSlugs)
+      ? parsed.productSlugs.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).slice(0, 4)
+      : [];
+    if (!text) return null;
+    return { text, productSlugs };
+  } catch {
+    return null;
+  }
 }

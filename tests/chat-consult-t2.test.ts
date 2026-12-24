@@ -290,7 +290,7 @@ describe("tư vấn T2", () => {
       catalog: catalog([play]),
     });
     expect(reply.tool).toBe("suggest_outfit");
-    expect(reply.intent).toBe("answer");
+    expect(reply.cards?.length).toBeGreaterThan(0);
   });
 
   it("consult bật và hỏi đơn đã giao chưa thì lookup_order", () => {

@@ -3,6 +3,7 @@ import {
   maskChatText,
   tokenBudget,
   type ChatAnswer,
+  type ChatCatalog,
 } from "@/lib/chat/answer";
 import {
   chatModel,
@@ -11,9 +12,11 @@ import {
   providerReady,
   usdCentsToNano,
   llmUserPayload,
+  CATALOG_SYSTEM,
   type ChatFetch,
 } from "@/lib/chat/llm";
-import { validateLlmReply } from "@/lib/chat/validate";
+import { cardsForSlugs, catalogLinesForLlm } from "@/lib/chat/recommend";
+import { parseCatalogReply, validateLlmReply } from "@/lib/chat/validate";
 
 export const SESSION_TOKEN_CAP_TEXT = "Phiên này đã hết lượt.";
 export const DAY_TOKEN_CAP_TEXT = "Hôm nay trợ lý đã hết lượt.";
@@ -27,6 +30,7 @@ export function busyText(zaloUrl: string | null | undefined) {
 export async function composeChatReply(input: {
   message: string;
   grounded: ChatAnswer;
+  catalog?: ChatCatalog;
   provider: string;
   env?: Record<string, string | undefined>;
   fetchImpl?: ChatFetch;
@@ -161,13 +165,30 @@ export async function composeChatReply(input: {
       source: "fallback" as const,
     };
   }
+  const catalogTurn = Boolean(input.catalog) && (input.grounded.tool === "suggest_outfit" || (input.grounded.cards?.length ?? 0) > 0);
   const allowed = [input.grounded.text, ...input.grounded.citations.map((item) => item.detail)].join("\n");
-  const user = llmUserPayload(
-    maskChatText(input.message),
-    maskChatText(input.grounded.text),
-    input.grounded.citations.map((item) => maskChatText(item.detail)),
-  );
-  const completed = await completeChat({ provider, env, user, fetchImpl: input.fetchImpl });
+  const catalogLines = input.catalog ? catalogLinesForLlm(input.catalog) : [];
+  const user = catalogTurn
+    ? [
+        `Câu hỏi: ${maskChatText(input.message)}`,
+        "Danh mục đang bán:",
+        JSON.stringify(catalogLines),
+        "Câu đã lọc:",
+        maskChatText(input.grounded.text),
+      ].join("\n")
+    : llmUserPayload(
+        maskChatText(input.message),
+        maskChatText(input.grounded.text),
+        input.grounded.citations.map((item) => maskChatText(item.detail)),
+      );
+  const completed = await completeChat({
+    provider,
+    env,
+    user,
+    fetchImpl: input.fetchImpl,
+    system: catalogTurn ? CATALOG_SYSTEM : undefined,
+    maxTokens: catalogTurn ? 512 : undefined,
+  });
   if (!completed.ok) {
     const usage = completed.usage;
     const cost = usage ? openaiCostNanoUsd(usage, model) ?? 0 : 0;
@@ -191,6 +212,44 @@ export async function composeChatReply(input: {
   }
   const cost = openaiCostNanoUsd(completed.usage, model) ?? 0;
   const tokens = completed.usage.promptTokens + completed.usage.completionTokens;
+  if (catalogTurn && input.catalog) {
+    const parsed = parseCatalogReply(completed.text);
+    const catalogText = catalogLines.map((item) => `${item.name} ${item.slug} ${item.price ?? ""}`).join("\n");
+    const verdict = parsed
+      ? validateLlmReply(parsed.text, `${allowed}\n${maskChatText(input.message)}`, { catalogText, allowNatural: true })
+      : { ok: false as const, reason: "empty" };
+    const cards = parsed ? cardsForSlugs(parsed.productSlugs, input.catalog, input.message) : [];
+    if (!verdict.ok || cards.length === 0) {
+      return {
+        text: input.grounded.text,
+        citations: input.grounded.citations,
+        tool: input.grounded.tool,
+        intent: input.grounded.intent,
+        chips: input.grounded.chips ?? [],
+        cards: input.grounded.cards ?? [],
+        profile: input.grounded.profile,
+        stage: input.grounded.stage,
+        tokens: tokens || estimate,
+        costNanoUsd: cost,
+        reasoningTokens: completed.usage.reasoningTokens,
+        source: "fallback" as const,
+      };
+    }
+    return {
+      text: verdict.text,
+      citations: cards.map((card) => ({ source: "product", detail: `${card.slug} price=${card.price}` })),
+      tool: input.grounded.tool,
+      intent: input.grounded.intent,
+      chips: input.grounded.chips ?? [],
+      cards,
+      profile: input.grounded.profile,
+      stage: input.grounded.stage,
+      tokens: tokens || estimate,
+      costNanoUsd: cost,
+      reasoningTokens: completed.usage.reasoningTokens,
+      source: "llm" as const,
+    };
+  }
   const verdict = validateLlmReply(completed.text, allowed);
   if (!verdict.ok) {
     return {

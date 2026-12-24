@@ -105,6 +105,8 @@ export async function POST(req: Request) {
         styles: product.attributes.styles,
         materials: product.attributes.materials,
         fit: product.attributes.fit,
+        gender: product.attributes.gender,
+        seasons: product.attributes.seasons,
       } : null,
     }));
     const orderNumber = extractOrderNumber(body.message);
@@ -134,6 +136,7 @@ export async function POST(req: Request) {
     const composed = await composeChatReply({
       message: body.message,
       grounded: answer,
+      catalog: { products: mapped, orders, profile },
       provider,
       zaloUrl: profile.zaloUrl,
       sessionExists: Boolean(session),
